@@ -29,11 +29,11 @@ interface DisputeItem {
 }
 
 function DisputePhaseBar({ status }: { status: number }) {
-  const phases = ["1. Bỏ phiếu kín", "2. Mở phiếu", "3. Đã phán quyết"];
+  const phases = ["1. Bỏ phiếu kín", "2. Mở phiếu", status === 3 ? "3. Đã hủy quá hạn" : "3. Đã phán quyết"];
   return (
     <div className="grid grid-cols-3 gap-1.5">
       {phases.map((label, idx) => {
-        const done = idx < status || status === 2;
+        const done = idx < status || status >= 2;
         const active = idx === status && status < 2;
         return (
           <div key={label} className="space-y-1">
@@ -81,6 +81,25 @@ function VerifyAndCourtContent() {
   const { data: minQuorum } = useScaffoldReadContract({
     contractName: "DisputeResolution",
     functionName: "minQuorum",
+    watch: false,
+  });
+
+  const { data: minArbiterStake } = useScaffoldReadContract({
+    contractName: "DisputeResolution",
+    functionName: "minArbiterStake",
+    watch: false,
+  });
+
+  const { data: myStake, refetch: refetchMyStake } = useScaffoldReadContract({
+    contractName: "DisputeResolution",
+    functionName: "arbiterStake",
+    args: [address],
+    watch: false,
+  });
+
+  const { data: activeArbiters, refetch: refetchActiveArbiters } = useScaffoldReadContract({
+    contractName: "DisputeResolution",
+    functionName: "activeArbiterCount",
     watch: false,
   });
 
@@ -387,21 +406,83 @@ function VerifyAndCourtContent() {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="registry-panel p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="registry-panel p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="font-bold text-sm flex items-center gap-2">
                 <LockClosedIcon className="h-4 w-4 text-primary" />
-                <span>Cơ chế bỏ phiếu kín Commit–Reveal</span>
+                <span>Tòa án Trọng tài Commit–Reveal (Trung vị &amp; Ký quỹ Chống thông đồng)</span>
               </div>
               <p className="text-xs text-base-content/75 m-0">
-                Số phiếu tối thiểu (quorum):{" "}
-                <strong className="tabular-nums">{Number(minQuorum || 2)} trọng tài</strong>. Trên Local Hardhat, các ví
-                #0, #1 và #2 đều có quyền Trọng tài.
+                Quorum tối thiểu: <strong className="tabular-nums">{Number(minQuorum || 2)} trọng tài</strong> • Đang ký
+                quỹ: <strong className="tabular-nums">{Number(activeArbiters || 0)} trọng tài</strong> • Mức cọc tối
+                thiểu:{" "}
+                <strong className="tabular-nums">{minArbiterStake ? formatEther(minArbiterStake) : "0.05"} ETH</strong>{" "}
+                (Trên Local Hardhat, các ví #0, #1, #2 đã được nạp cọc sẵn).
               </p>
+              {address && (
+                <p className="text-xs text-primary font-semibold m-0 tabular-nums">
+                  Cọc Trọng tài hiện tại của bạn: {myStake ? formatEther(myStake) : "0"} ETH
+                </p>
+              )}
             </div>
-            <span className={`badge ${isArbiter ? "badge-accent text-white" : "badge-ghost"} py-3`}>
-              {isArbiter ? "Ví của bạn có quyền Trọng tài" : "Chế độ chỉ xem"}
-            </span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span className={`badge ${isArbiter ? "badge-accent text-white" : "badge-ghost"} py-3`}>
+                {isArbiter ? "Đang giữ quyền Trọng tài" : "Chưa đủ cọc Trọng tài"}
+              </span>
+              {address && (
+                <>
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!publicClient) return;
+                      setBusy(true);
+                      try {
+                        const stakeVal = minArbiterStake && minArbiterStake > 0n ? minArbiterStake : 50000000000000000n;
+                        const tx = await writeDispute({
+                          functionName: "stakeAsArbiter",
+                          value: stakeVal,
+                        });
+                        if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
+                        notification.success("Đã nạp cọc trở thành Trọng tài");
+                        await Promise.all([checkRoles(), refetchMyStake(), refetchActiveArbiters()]);
+                      } catch (err: any) {
+                        notification.error(err?.shortMessage || "Không thể nạp cọc");
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="btn btn-primary btn-xs"
+                  >
+                    Đặt cọc Trọng tài
+                  </button>
+                  {myStake && myStake > 0n && (
+                    <button
+                      disabled={busy}
+                      onClick={async () => {
+                        if (!publicClient) return;
+                        setBusy(true);
+                        try {
+                          const tx = await writeDispute({
+                            functionName: "unstakeArbiter",
+                            args: [myStake],
+                          });
+                          if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
+                          notification.success("Đã rút tiền cọc Trọng tài");
+                          await Promise.all([checkRoles(), refetchMyStake(), refetchActiveArbiters()]);
+                        } catch (err: any) {
+                          notification.error(err?.shortMessage || "Không thể rút cọc khi đang có phiếu treo");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="btn btn-outline border-base-300 btn-xs"
+                    >
+                      Rút cọc
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
 
           {disputes.length === 0 ? (
@@ -418,6 +499,13 @@ function VerifyAndCourtContent() {
                 const dId = Number(d.disputeId);
                 const saved = loadSavedVote(dId);
                 const pct = voteSharePct[dId] ?? 50;
+                const isPartyConflict =
+                  address &&
+                  (address.toLowerCase() === d.buyer.toLowerCase() || address.toLowerCase() === d.seller.toLowerCase());
+                const nowSec = Math.floor(Date.now() / 1000);
+                const canExpire =
+                  (d.status === 0 && nowSec >= Number(d.commitDeadline) && Number(d.commitCount) === 0) ||
+                  (d.status === 1 && nowSec >= Number(d.revealDeadline) && Number(d.revealCount) === 0);
                 return (
                   <div key={dId} className="registry-panel p-6 space-y-4">
                     <div className="flex items-center justify-between">
@@ -451,7 +539,13 @@ function VerifyAndCourtContent() {
                       <span>Đã Reveal: {Number(d.revealCount)} phiếu</span>
                     </div>
 
-                    {d.status === 0 && isArbiter && (
+                    {d.status === 0 && isArbiter && isPartyConflict && (
+                      <div className="p-2.5 rounded-lg bg-warning/10 border border-warning/30 text-xs text-warning-content">
+                        Ví này là bên mua hoặc bên bán trong giao dịch, không được bỏ phiếu để tránh xung đột lợi ích.
+                      </div>
+                    )}
+
+                    {d.status === 0 && isArbiter && !isPartyConflict && (
                       <div className="space-y-3 pt-3 border-t border-base-300">
                         <div className="flex justify-between text-xs font-semibold tabular-nums">
                           <span>Hoàn người mua: {pct}%</span>
@@ -576,9 +670,42 @@ function VerifyAndCourtContent() {
 
                     {d.status === 2 && (
                       <div className="p-3 rounded-lg bg-accent/10 border border-accent/30 text-xs font-semibold text-accent tabular-nums">
-                        Phán quyết cuối: Hoàn người mua {(d.finalBuyerShareBps / 100).toFixed(1)}% • Trả người bán{" "}
+                        Phán quyết trung vị: Hoàn người mua {(d.finalBuyerShareBps / 100).toFixed(1)}% • Trả người bán{" "}
                         {((10000 - d.finalBuyerShareBps) / 100).toFixed(1)}%
                       </div>
+                    )}
+
+                    {d.status === 3 && (
+                      <div className="p-3 rounded-lg bg-warning/10 border border-warning/30 text-xs font-semibold text-warning-content">
+                        Tranh chấp đã hết hạn (không đủ trọng tài bỏ phiếu): Tiền đã hoàn 100% về người mua và NFT trả
+                        lại người bán.
+                      </div>
+                    )}
+
+                    {canExpire && (
+                      <button
+                        disabled={busy}
+                        onClick={async () => {
+                          if (!publicClient) return;
+                          setBusy(true);
+                          try {
+                            const tx = await writeDispute({
+                              functionName: "resolveExpiredDispute",
+                              args: [BigInt(dId)],
+                            });
+                            if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
+                            notification.success("Đã giải phóng tranh chấp quá hạn & hoàn tiền ký quỹ");
+                            await Promise.all([refetchDisputes(), refetchAll()]);
+                          } catch (err: any) {
+                            notification.error(err?.shortMessage || "Chưa thể giải phóng tranh chấp");
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="btn btn-outline btn-warning btn-sm w-full"
+                      >
+                        Giải phóng tranh chấp quá hạn (Fallback 100% Buyer)
+                      </button>
                     )}
                   </div>
                 );

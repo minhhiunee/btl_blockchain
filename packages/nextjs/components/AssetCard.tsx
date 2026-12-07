@@ -5,7 +5,13 @@ import Link from "next/link";
 import { formatEther } from "viem";
 import { CheckBadgeIcon, ClockIcon, MapPinIcon } from "@heroicons/react/24/solid";
 import { EnrichedAsset } from "~~/hooks/useVeriAssetData";
-import { ASSET_CATEGORIES, ESCROW_STATUS_LABELS, MODE_LABELS, resolveAssetUri } from "~~/utils/veriasset";
+import {
+  ASSET_CATEGORIES,
+  ESCROW_STATUS_LABELS,
+  MODE_LABELS,
+  getCurrencySymbol,
+  resolveAssetUri,
+} from "~~/utils/veriasset";
 
 export const AssetCard = ({ asset }: { asset: EnrichedAsset }) => {
   const category = ASSET_CATEGORIES[asset.category] || ASSET_CATEGORIES[5];
@@ -93,7 +99,7 @@ export const AssetCard = ({ asset }: { asset: EnrichedAsset }) => {
                   {formatEther(
                     listing.mode === 2 && listing.escrowedAmount > 0n ? listing.escrowedAmount : listing.price,
                   )}{" "}
-                  ETH
+                  {getCurrencySymbol(listing.paymentToken)}
                 </span>
               </div>
               <div className="flex flex-col items-end gap-1">

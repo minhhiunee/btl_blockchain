@@ -6,7 +6,15 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
   const { deploy } = hre.deployments;
   const signers = await hre.ethers.getSigners();
 
-  // 1. Deploy AssetPassportNFT
+  // 1. Deploy MockUSDC (VUSDC stablecoin)
+  const usdcDeploy = await deploy("MockUSDC", {
+    from: deployer,
+    args: [],
+    log: true,
+    autoMine: true,
+  });
+
+  // 2. Deploy AssetPassportNFT
   const assetNFTDeploy = await deploy("AssetPassportNFT", {
     from: deployer,
     args: [],
@@ -14,7 +22,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     autoMine: true,
   });
 
-  // 2. Deploy AssetAttestationRegistry
+  // 3. Deploy AssetAttestationRegistry
   const attestationDeploy = await deploy("AssetAttestationRegistry", {
     from: deployer,
     args: [assetNFTDeploy.address],
@@ -22,7 +30,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     autoMine: true,
   });
 
-  // 3. Deploy ReputationSBT
+  // 4. Deploy ReputationSBT
   const sbtDeploy = await deploy("ReputationSBT", {
     from: deployer,
     args: [],
@@ -30,7 +38,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     autoMine: true,
   });
 
-  // 4. Deploy DisputeResolution (commitDuration=1 day, revealDuration=1 day, minQuorum=2)
+  // 5. Deploy DisputeResolution (commitDuration=1 day, revealDuration=1 day, minQuorum=2)
   const disputeDeploy = await deploy("DisputeResolution", {
     from: deployer,
     args: [86400, 86400, 2],
@@ -38,7 +46,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     autoMine: true,
   });
 
-  // 5. Deploy AssetMarketplaceEscrow
+  // 6. Deploy AssetMarketplaceEscrow
   const marketplaceDeploy = await deploy("AssetMarketplaceEscrow", {
     from: deployer,
     args: [assetNFTDeploy.address, attestationDeploy.address, sbtDeploy.address, disputeDeploy.address],
@@ -46,7 +54,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     autoMine: true,
   });
 
-  // Wire up roles and relationships
+  const mockUSDC = await hre.ethers.getContractAt("MockUSDC", usdcDeploy.address);
   const assetNFT = await hre.ethers.getContractAt("AssetPassportNFT", assetNFTDeploy.address);
   const attestationRegistry = await hre.ethers.getContractAt("AssetAttestationRegistry", attestationDeploy.address);
   const reputationSBT = await hre.ethers.getContractAt("ReputationSBT", sbtDeploy.address);
@@ -66,20 +74,24 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
   if (!(await reputationSBT.hasRole(MINTER_ROLE, marketplaceDeploy.address))) {
     await (await reputationSBT.grantRole(MINTER_ROLE, marketplaceDeploy.address)).wait();
   }
+  if (!(await reputationSBT.hasRole(MINTER_ROLE, disputeDeploy.address))) {
+    await (await reputationSBT.grantRole(MINTER_ROLE, disputeDeploy.address)).wait();
+  }
   if ((await disputeResolution.marketplace()) !== marketplaceDeploy.address) {
     await (await disputeResolution.setMarketplace(marketplaceDeploy.address)).wait();
   }
+  if ((await disputeResolution.reputationSBT()) !== sbtDeploy.address) {
+    await (await disputeResolution.setReputationSBT(sbtDeploy.address)).wait();
+  }
 
-  // Register default Verifiers & Arbiters for immediate demo usability
-  const isDeployerVerifier = await attestationRegistry.isRegisteredVerifier(deployer);
-  if (!isDeployerVerifier) {
-    // Deployer: authorized across all categories for demo convenience
+  // Register Verifiers & Stake Arbiters
+  if (!(await attestationRegistry.isRegisteredVerifier(deployer))) {
     await (
       await attestationRegistry.registerVerifier(deployer, "Hội đồng Thẩm định VeriAsset", [0, 1, 2, 3, 4, 5])
     ).wait();
   }
   if (!(await disputeResolution.hasRole(ARBITER_ROLE, deployer))) {
-    await (await disputeResolution.grantRole(ARBITER_ROLE, deployer)).wait();
+    await (await disputeResolution.stakeForArbiter(deployer, { value: hre.ethers.parseEther("0.1") })).wait();
   }
 
   if (signers.length > 1) {
@@ -90,7 +102,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
       ).wait();
     }
     if (!(await disputeResolution.hasRole(ARBITER_ROLE, verifier1))) {
-      await (await disputeResolution.grantRole(ARBITER_ROLE, verifier1)).wait();
+      await (await disputeResolution.stakeForArbiter(verifier1, { value: hre.ethers.parseEther("0.1") })).wait();
     }
   }
 
@@ -102,15 +114,19 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
       ).wait();
     }
     if (!(await disputeResolution.hasRole(ARBITER_ROLE, verifier2))) {
-      await (await disputeResolution.grantRole(ARBITER_ROLE, verifier2)).wait();
+      await (await disputeResolution.stakeForArbiter(verifier2, { value: hre.ethers.parseEther("0.1") })).wait();
     }
   }
 
-  // Seed diverse multi-category demo assets on local networks
+  // Seed diverse multi-category demo assets & VUSDC balances on local networks
   const isLocal = hre.network.name === "localhost" || hre.network.name === "hardhat";
   const currentTotal = await assetNFT.totalAssets();
 
   if (isLocal && currentTotal === 0n) {
+    for (let i = 1; i < Math.min(signers.length, 5); i++) {
+      await (await mockUSDC.connect(signers[i]).faucetMint(hre.ethers.parseEther("5000"))).wait();
+    }
+
     const encodeMetadata = (meta: Record<string, unknown>) =>
       `data:application/json;utf8,${encodeURIComponent(JSON.stringify(meta))}`;
 
@@ -125,7 +141,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     const meta1 = encodeMetadata({
       name: "Căn hộ Lumiere Riverside #12A",
       description:
-        "Căn hộ 2 phòng ngủ view sông Sài Gòn, đầy đủ nội thất chuẩn khách sạn. Hỗ trợ thuê ngắn/dài hạn qua hợp đồng thông minh ERC-4907 và hoàn cọc tự động.",
+        "Căn hộ 2 phòng ngủ view sông Sài Gòn, đầy đủ nội thất chuẩn khách sạn. Hỗ trợ thuê qua ERC-4907 và kiểm tra bàn giao trước khi hoàn cọc.",
       image: "/demo/realestate.svg",
       location: "TP. Thủ Đức, TP. Hồ Chí Minh",
       attributes: {
@@ -139,21 +155,16 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     await (
       await attestationRegistry.issueVerification(
         1,
-        0, // OwnershipVerified
+        0,
         docHash1,
         "Đã đối chiếu sổ hồng điện tử và quyền sở hữu hợp pháp của chủ nhà.",
       )
     ).wait();
     await (
-      await marketAsSeller.listAssetForRent(
-        1,
-        hre.ethers.parseEther("0.05"), // 0.05 ETH / ngày
-        hre.ethers.parseEther("0.2"), // 0.2 ETH tiền cọc
-        30,
-      )
+      await marketAsSeller.listAssetForRent(1, hre.ethers.parseEther("0.05"), hre.ethers.parseEther("0.2"), 30)
     ).wait();
 
-    // Asset 2: Vehicle (Sale via Smart Escrow)
+    // Asset 2: Vehicle (Sale via Smart Escrow - ETH)
     const docHash2 = hre.ethers.sha256(hre.ethers.toUtf8Bytes("DANG_KIEM_VF8_PLUS_51K88899"));
     const meta2 = encodeMetadata({
       name: "VinFast VF 8 Plus AWD (2024)",
@@ -172,7 +183,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     await (
       await attestationRegistry.issueVerification(
         2,
-        2, // InspectionPassed
+        2,
         docHash2,
         "Kiểm định ODO 12.400 km chuẩn xác, không thủy kích, không đâm đụng.",
       )
@@ -180,7 +191,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     await (
       await attestationRegistry.issueVerification(
         2,
-        3, // MaintenanceLog
+        3,
         hre.ethers.ZeroHash,
         "Bảo dưỡng định kỳ mốc 10.000 km tại xưởng dịch vụ chính hãng.",
       )
@@ -192,7 +203,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     const meta3 = encodeMetadata({
       name: "Omega Speedmaster Moonwatch Professional",
       description:
-        "Phiên bản kính Hesalite Calibre 3861 fullbox sổ thẻ 2024. Đấu giá công khai trên chuỗi, người thắng được bảo vệ bởi ký quỹ Escrow.",
+        "Phiên bản kính Hesalite Calibre 3861 fullbox sổ thẻ 2024. Đấu giá công khai trên chuỗi với bước giá 5% và chống snipe phút chót.",
       image: "/demo/luxury.svg",
       location: "Quận 1, TP. Hồ Chí Minh",
       attributes: {
@@ -206,19 +217,19 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
     await (
       await attestationRegistry.issueVerification(
         3,
-        1, // AuthenticityVerified
+        1,
         docHash3,
         "Giám định bộ máy Calibre 3861 và số serial trùng thẻ bảo hành chính hãng.",
       )
     ).wait();
     await (await marketAsSeller.listAssetForAuction(3, hre.ethers.parseEther("0.8"), 3 * 86400)).wait();
 
-    // Asset 4: Electronics (Sale Escrow - Unverified so users can test Verifier Portal)
+    // Asset 4: Electronics (Sale Escrow - VUSDC Stablecoin, Unverified for Verifier Portal testing)
     const docHash4 = hre.ethers.sha256(hre.ethers.toUtf8Bytes("MACBOOK_PRO_M3_MAX_C02ZN1234"));
     const meta4 = encodeMetadata({
       name: "MacBook Pro 16 M3 Max 64GB / 2TB",
       description:
-        "Máy trạm cấu hình cao dành cho kỹ sư AI & Blockchain, còn AppleCare+ 2027. Đang chờ cơ quan thẩm định xác thực IMEI/Serial.",
+        "Máy trạm cấu hình cao thanh toán bằng Stablecoin VUSDC qua Smart Escrow, đang chờ tổ chức thẩm định xác thực Serial.",
       image: "/demo/electronics.svg",
       location: "Quận Hải Châu, Đà Nẵng",
       attributes: {
@@ -229,9 +240,11 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
       },
     });
     await (await nftAsSeller.mintAsset(meta4, 2, docHash4, 200)).wait();
-    await (await marketAsSeller.listAssetForSale(4, hre.ethers.parseEther("0.45"), 5 * 86400)).wait();
+    await (
+      await marketAsSeller.listAssetForSaleWithToken(4, usdcDeploy.address, hre.ethers.parseEther("2500"), 5 * 86400)
+    ).wait();
 
-    console.log("✅ Seeded 4 demo multi-category assets (Rent, Sale, Auction, Unverified)");
+    console.log("✅ Seeded MockUSDC + 4 demo multi-category assets (Rent, ETH Sale, Auction, VUSDC Sale)");
   }
 };
 

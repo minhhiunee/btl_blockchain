@@ -29,6 +29,7 @@ export interface OnchainListing {
   deadline: bigint;
   rentalExpires: bigint;
   maxRentDays: number;
+  paymentToken: `0x${string}`;
   disputeId: bigint;
   reviewed: boolean;
 }
@@ -62,6 +63,7 @@ export interface EnrichedListing {
   deadline: number;
   rentalExpires: number;
   maxRentDays: number;
+  paymentToken: `0x${string}`;
   disputeId: number;
   reviewed: boolean;
 }
@@ -122,6 +124,7 @@ export function useVeriAssetData() {
         deadline: Number(l.deadline),
         rentalExpires: Number(l.rentalExpires),
         maxRentDays: Number(l.maxRentDays),
+        paymentToken: l.paymentToken,
         disputeId: Number(l.disputeId),
         reviewed: l.reviewed,
       }));

@@ -28,6 +28,8 @@ import {
   ESCROW_STATUS_LABELS,
   MODE_LABELS,
   formatTimeRemaining,
+  getCurrencySymbol,
+  isZeroAddress,
   resolveAssetUri,
   sha256Hex,
 } from "~~/utils/veriasset";
@@ -49,11 +51,25 @@ interface OnchainAttestation {
 function EscrowStepper({ mode, status }: { mode: number; status: number }) {
   const steps =
     mode === 1
-      ? ["Niêm yết thuê", "Đang thuê ERC-4907", "Hoàn cọc & kết thúc"]
+      ? ["Niêm yết thuê", "Đang thuê ERC-4907", "Chờ kiểm tra trả đồ", "Hoàn tất"]
       : ["Niêm yết", "Khóa ký quỹ", "Đã bàn giao", "Hoàn tất"];
 
   const currentIdx =
-    mode === 1 ? (status === 0 ? 0 : status === 1 ? 1 : 2) : status === 0 ? 0 : status === 1 ? 1 : status === 2 ? 2 : 3;
+    mode === 1
+      ? status === 0
+        ? 0
+        : status === 1
+          ? 1
+          : status === 7
+            ? 2
+            : 3
+      : status === 0
+        ? 0
+        : status === 1
+          ? 1
+          : status === 2
+            ? 2
+            : 3;
 
   return (
     <div className="space-y-1.5">
@@ -97,9 +113,11 @@ export default function AssetDetailPage() {
   const { data: nftContract } = useDeployedContractInfo("AssetPassportNFT");
   const { data: registryContract } = useDeployedContractInfo("AssetAttestationRegistry");
   const { data: marketContract } = useDeployedContractInfo("AssetMarketplaceEscrow");
+  const { data: usdcContract } = useDeployedContractInfo("MockUSDC");
 
   const { writeContractAsync: writeNFT } = useScaffoldWriteContract("AssetPassportNFT");
   const { writeContractAsync: writeMarket } = useScaffoldWriteContract("AssetMarketplaceEscrow");
+  const { writeContractAsync: writeUSDC } = useScaffoldWriteContract("MockUSDC");
 
   const [rentDays, setRentDays] = useState("2");
   const [bidAmountEth, setBidAmountEth] = useState("");
@@ -110,6 +128,7 @@ export default function AssetDetailPage() {
   const [activeTab, setActiveTab] = useState<"timeline" | "poe">("timeline");
 
   const [verifyFile, setVerifyFile] = useState<File | null>(null);
+  const [docSalt, setDocSalt] = useState("");
   const [computedHash, setComputedHash] = useState<string>("");
   const [poeResult, setPoeResult] = useState<boolean | null>(null);
 
@@ -128,7 +147,7 @@ export default function AssetDetailPage() {
     refetchOnWindowFocus: false,
     queryFn: async () => {
       if (!publicClient || !registryContract || !nftContract) return null;
-      const [atts, verifiers, royaltyRes, rep] = await Promise.all([
+      const [atts, verifiers, royaltyRes, rep, claimable] = await Promise.all([
         publicClient.readContract({
           address: registryContract.address,
           abi: registryContract.abi,
@@ -154,6 +173,14 @@ export default function AssetDetailPage() {
               args: [targetSeller],
             })
           : Promise.resolve(null),
+        marketContract
+          ? publicClient.readContract({
+              address: marketContract.address,
+              abi: marketContract.abi,
+              functionName: "claimableNFT",
+              args: [BigInt(tokenId)],
+            })
+          : Promise.resolve("0x0000000000000000000000000000000000000000"),
       ]);
 
       const nameMap: Record<string, string> = {};
@@ -172,6 +199,7 @@ export default function AssetDetailPage() {
         })),
         verifierNames: nameMap,
         royaltyBps: Number(rAmt),
+        claimableHolder: String(claimable || ""),
         sellerRep: {
           deals: repObj ? Number(repObj.completedDeals) : 0,
           reviews: repObj ? Number(repObj.totalReviews) : 0,
@@ -184,13 +212,13 @@ export default function AssetDetailPage() {
   const attestations = extraDetails?.attestations ?? [];
   const verifierNames = extraDetails?.verifierNames ?? {};
   const royaltyBps = extraDetails?.royaltyBps ?? 0;
+  const claimableHolder = extraDetails?.claimableHolder ?? "";
   const sellerRep = extraDetails?.sellerRep ?? { deals: 0, reviews: 0, score: 0 };
 
-  const handleFileVerify = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !publicClient || !nftContract) return;
+  const computeAndVerify = async (file: File, salt: string) => {
+    if (!publicClient || !nftContract) return;
     setVerifyFile(file);
-    const hash = await sha256Hex(file);
+    const hash = await sha256Hex(file, salt);
     setComputedHash(hash);
     try {
       const matched = await publicClient.readContract({
@@ -203,6 +231,12 @@ export default function AssetDetailPage() {
     } catch {
       setPoeResult(false);
     }
+  };
+
+  const handleFileVerify = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await computeAndVerify(file, docSalt);
   };
 
   const refreshPageData = async () => {
@@ -443,12 +477,39 @@ export default function AssetDetailPage() {
             </Link>
           </div>
 
-          {listing && listing.status <= 4 ? (
+          {address && claimableHolder && claimableHolder.toLowerCase() === address.toLowerCase() && (
+            <div className="registry-panel p-4 border-accent bg-accent/10 space-y-2.5">
+              <div className="text-xs font-bold text-accent">
+                Bạn có NFT Hộ chiếu #{asset.tokenId} đang chờ nhận (Pull-NFT)
+              </div>
+              <p className="text-xs text-base-content/75 m-0">
+                Để chống khóa kẹt từ ví hợp đồng, NFT được giữ an toàn để bạn chủ động rút về ví.
+              </p>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  runTx(
+                    () =>
+                      writeMarket({
+                        functionName: "claimNFT",
+                        args: [BigInt(asset.tokenId)],
+                      }),
+                    "Đã rút Hộ chiếu NFT về ví thành công",
+                  )
+                }
+                className="btn btn-accent text-white btn-sm w-full"
+              >
+                Nhận NFT về ví (claimNFT)
+              </button>
+            </div>
+          )}
+
+          {listing && (listing.status <= 4 || listing.status === 7) ? (
             <div className="registry-panel p-6 space-y-5 border-primary/30">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-sm">{MODE_LABELS[listing.mode].label}</span>
-                <span className={`badge ${ESCROW_STATUS_LABELS[listing.status].color} font-medium`}>
-                  {ESCROW_STATUS_LABELS[listing.status].label}
+                <span className={`badge ${ESCROW_STATUS_LABELS[listing.status]?.color || "badge-ghost"} font-medium`}>
+                  {ESCROW_STATUS_LABELS[listing.status]?.label || "Đang xử lý"}
                 </span>
               </div>
 
@@ -462,13 +523,13 @@ export default function AssetDetailPage() {
                       ? listing.escrowedAmount > 0n
                         ? "Giá đặt cao nhất hiện tại"
                         : "Giá khởi điểm"
-                      : "Giá ký quỹ Smart Escrow"}
+                      : `Giá ký quỹ Smart Escrow (${getCurrencySymbol(listing.paymentToken)})`}
                 </div>
                 <div className="font-display text-3xl font-extrabold text-primary tabular-nums">
                   {formatEther(
                     listing.mode === 2 && listing.escrowedAmount > 0n ? listing.escrowedAmount : listing.price,
                   )}{" "}
-                  ETH
+                  {listing.mode === 0 ? getCurrencySymbol(listing.paymentToken) : "ETH"}
                 </div>
                 {listing.mode === 1 && (
                   <div className="text-xs text-base-content/75 tabular-nums">
@@ -476,7 +537,7 @@ export default function AssetDetailPage() {
                     {listing.maxRentDays} ngày
                   </div>
                 )}
-                {listing.deadline > 0 && listing.status <= 2 && (
+                {listing.deadline > 0 && (listing.status <= 2 || listing.status === 7) && (
                   <div className="text-xs text-base-content/75 flex items-center gap-1 pt-1">
                     <ClockIcon className="h-3.5 w-3.5" />
                     Thời hạn: {formatTimeRemaining(listing.deadline)}
@@ -491,18 +552,34 @@ export default function AssetDetailPage() {
                       disabled={busy || !address}
                       onClick={() =>
                         runTx(
-                          () =>
-                            writeMarket({
+                          async () => {
+                            if (!isZeroAddress(listing.paymentToken)) {
+                              if (!marketContract || !usdcContract || !publicClient) return undefined;
+                              const appHash = await writeUSDC({
+                                functionName: "approve",
+                                args: [marketContract.address, listing.price],
+                              });
+                              if (!appHash) return undefined;
+                              await publicClient.waitForTransactionReceipt({ hash: appHash });
+                              return writeMarket({
+                                functionName: "fundPurchaseWithToken",
+                                args: [BigInt(listing.listingId)],
+                              });
+                            }
+                            return writeMarket({
                               functionName: "fundPurchase",
                               args: [BigInt(listing.listingId)],
                               value: listing.price,
-                            }),
-                          "Đã khóa ETH vào Smart Escrow",
+                            });
+                          },
+                          `Đã khóa ${getCurrencySymbol(listing.paymentToken)} vào Smart Escrow`,
                         )
                       }
                       className="btn btn-primary w-full btn-lg"
                     >
-                      {busy ? "Đang xử lý..." : `Khóa ${formatEther(listing.price)} ETH vào ký quỹ`}
+                      {busy
+                        ? "Đang xử lý..."
+                        : `Khóa ${formatEther(listing.price)} ${getCurrencySymbol(listing.paymentToken)} vào ký quỹ`}
                     </button>
                   )}
 
@@ -581,6 +658,25 @@ export default function AssetDetailPage() {
                       Giải ngân khi quá hạn xác nhận
                     </button>
                   )}
+
+                  {listing.status === 1 && isBuyer && Date.now() / 1000 >= listing.deadline && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        runTx(
+                          () =>
+                            writeMarket({
+                              functionName: "claimRefundAfterTimeout",
+                              args: [BigInt(listing.listingId)],
+                            }),
+                          "Đã hoàn tiền ký quỹ do người bán quá hạn bàn giao",
+                        )
+                      }
+                      className="btn btn-outline btn-error w-full"
+                    >
+                      Hoàn tiền do người bán quá hạn giao
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -655,15 +751,34 @@ export default function AssetDetailPage() {
                         runTx(
                           () =>
                             writeMarket({
+                              functionName: "requestRentalCheckout",
+                              args: [BigInt(listing.listingId)],
+                            }),
+                          "Đã gửi yêu cầu trả đồ và mở cửa sổ kiểm tra 24 giờ",
+                        )
+                      }
+                      className="btn btn-primary w-full"
+                    >
+                      {isBuyer ? "Trả tài sản & mở kiểm tra trả đồ" : "Yêu cầu tất toán sau khi hết hạn thuê"}
+                    </button>
+                  )}
+
+                  {listing.status === 7 && (isBuyer || isSeller) && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        runTx(
+                          () =>
+                            writeMarket({
                               functionName: "completeRental",
                               args: [BigInt(listing.listingId)],
                             }),
                           "Đã kết thúc hợp đồng thuê & hoàn tiền cọc",
                         )
                       }
-                      className="btn btn-primary w-full"
+                      className="btn btn-accent text-white w-full"
                     >
-                      {isBuyer ? "Trả tài sản & nhận lại cọc" : "Kết thúc hợp đồng thuê"}
+                      {isSeller ? "Xác nhận nguyên vẹn & hoàn cọc" : "Nhận lại cọc sau thời hạn kiểm tra"}
                     </button>
                   )}
                 </div>
@@ -764,7 +879,7 @@ export default function AssetDetailPage() {
                 </div>
               )}
 
-              {(listing.status === 1 || listing.status === 2) && (isBuyer || isSeller) && (
+              {(listing.status === 1 || listing.status === 2 || listing.status === 7) && (isBuyer || isSeller) && (
                 <div className="pt-2 border-t border-base-300">
                   {!showDisputeModal ? (
                     <button
@@ -1038,7 +1153,32 @@ export default function AssetDetailPage() {
               {asset.documentHash}
             </div>
 
-            <input type="file" className="file-input file-input-bordered w-full" onChange={handleFileVerify} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="form-control">
+                <label className="label py-1">
+                  <span className="label-text text-xs font-semibold">Chọn hồ sơ gốc để băm cục bộ</span>
+                </label>
+                <input type="file" className="file-input file-input-bordered w-full" onChange={handleFileVerify} />
+              </div>
+              <div className="form-control">
+                <label className="label py-1">
+                  <span className="label-text text-xs font-semibold">Secret Salt (nếu có khi tạo)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Bỏ trống nếu không dùng salt"
+                  className="input input-bordered w-full font-mono text-xs"
+                  value={docSalt}
+                  onChange={e => {
+                    const nextSalt = e.target.value;
+                    setDocSalt(nextSalt);
+                    if (verifyFile) {
+                      void computeAndVerify(verifyFile, nextSalt);
+                    }
+                  }}
+                />
+              </div>
+            </div>
 
             {verifyFile && (
               <div

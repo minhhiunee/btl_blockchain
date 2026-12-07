@@ -7,10 +7,12 @@ import {
   ReputationSBT,
   DisputeResolution,
   AssetMarketplaceEscrow,
+  MockUSDC,
 } from "../typechain-types";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 
-describe("VeriAsset Platform", function () {
+describe("VeriAsset Platform (Hardened Audit Suite)", function () {
+  let mockUSDC: MockUSDC;
   let assetNFT: AssetPassportNFT;
   let registry: AssetAttestationRegistry;
   let sbt: ReputationSBT;
@@ -24,12 +26,17 @@ describe("VeriAsset Platform", function () {
   let verifier: HardhatEthersSigner;
   let arbiter1: HardhatEthersSigner;
   let arbiter2: HardhatEthersSigner;
+  let arbiter3: HardhatEthersSigner;
 
   const DOC_HASH = ethers.sha256(ethers.toUtf8Bytes("VERIASSET_LEGAL_DOC_V1"));
   const SAMPLE_URI = "ipfs://QmVeriAssetSampleMetadata";
+  const ONE_DAY = 86400;
 
   beforeEach(async () => {
-    [admin, seller, buyer, bidder2, verifier, arbiter1, arbiter2] = await ethers.getSigners();
+    [admin, seller, buyer, bidder2, verifier, arbiter1, arbiter2, arbiter3] = await ethers.getSigners();
+
+    const USDCFactory = await ethers.getContractFactory("MockUSDC");
+    mockUSDC = (await USDCFactory.deploy()) as MockUSDC;
 
     const AssetNFTFactory = await ethers.getContractFactory("AssetPassportNFT");
     assetNFT = (await AssetNFTFactory.deploy()) as AssetPassportNFT;
@@ -41,7 +48,7 @@ describe("VeriAsset Platform", function () {
     sbt = (await SBTFactory.deploy()) as ReputationSBT;
 
     const DisputeFactory = await ethers.getContractFactory("DisputeResolution");
-    disputeCourt = (await DisputeFactory.deploy(3600, 3600, 2)) as DisputeResolution;
+    disputeCourt = (await DisputeFactory.deploy(ONE_DAY, ONE_DAY, 2)) as DisputeResolution;
 
     const MarketplaceFactory = await ethers.getContractFactory("AssetMarketplaceEscrow");
     marketplace = (await MarketplaceFactory.deploy(
@@ -53,35 +60,57 @@ describe("VeriAsset Platform", function () {
 
     const MARKETPLACE_ROLE = await assetNFT.MARKETPLACE_ROLE();
     const MINTER_ROLE = await sbt.MINTER_ROLE();
-    const ARBITER_ROLE = await disputeCourt.ARBITER_ROLE();
 
     await assetNFT.grantRole(MARKETPLACE_ROLE, await marketplace.getAddress());
     await registry.grantRole(MARKETPLACE_ROLE, await marketplace.getAddress());
     await sbt.grantRole(MINTER_ROLE, await marketplace.getAddress());
+    await sbt.grantRole(MINTER_ROLE, await disputeCourt.getAddress());
     await disputeCourt.setMarketplace(await marketplace.getAddress());
+    await disputeCourt.setReputationSBT(await sbt.getAddress());
 
-    // Verifier authorized only for RealEstate (0) and Vehicle (1)
     await registry.registerVerifier(verifier.address, "National Registry", [0, 1]);
-    await disputeCourt.grantRole(ARBITER_ROLE, arbiter1.address);
-    await disputeCourt.grantRole(ARBITER_ROLE, arbiter2.address);
+    await disputeCourt.connect(arbiter1).stakeAsArbiter({ value: ethers.parseEther("0.1") });
+    await disputeCourt.connect(arbiter2).stakeAsArbiter({ value: ethers.parseEther("0.1") });
+    await disputeCourt.connect(arbiter3).stakeAsArbiter({ value: ethers.parseEther("0.1") });
   });
 
-  describe("AssetPassportNFT (ERC-721 + ERC-4907 + ERC-2981 + Proof of Existence)", () => {
-    it("mints multi-category NFT, stores royalty and verifies document SHA-256 hash", async () => {
+  describe("AssetPassportNFT & Custody Beneficial Owner & Pagination", () => {
+    it("mints multi-category NFT, tracks custodyDepositor when listed, and paginates", async () => {
       await expect(assetNFT.connect(seller).mintAsset(SAMPLE_URI, 1, DOC_HASH, 500))
         .to.emit(assetNFT, "AssetMinted")
         .withArgs(1n, seller.address, 1, DOC_HASH, SAMPLE_URI);
 
-      expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
       expect(await assetNFT.verifyDocumentHash(1, DOC_HASH)).to.be.true;
-      expect(await assetNFT.verifyDocumentHash(1, ethers.ZeroHash)).to.be.false;
-
       const [receiver, royaltyAmount] = await assetNFT.royaltyInfo(1, ethers.parseEther("2"));
       expect(receiver).to.equal(seller.address);
-      expect(royaltyAmount).to.equal(ethers.parseEther("0.1")); // 5%
+      expect(royaltyAmount).to.equal(ethers.parseEther("0.1"));
+
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      await marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), ONE_DAY);
+      expect(await assetNFT.ownerOf(1)).to.equal(await marketplace.getAddress());
+      expect(await assetNFT.beneficialOwnerOf(1)).to.equal(seller.address);
+
+      // F-08: Attestation subject on listed asset is real seller, not Marketplace
+      await registry.connect(verifier).issueVerification(1, 2, DOC_HASH, "ODO verified");
+      const atts = await registry.getAssetAttestations(1);
+      expect(atts[0].subject).to.equal(seller.address);
+
+      const [pageItems, total] = await assetNFT.getAssetsPaginated(0, 10);
+      expect(total).to.equal(1n);
+      expect(pageItems.length).to.equal(1);
     });
 
-    it("rejects royalty above 10% and empty URI", async () => {
+    it("F-11: invalidates verification immediately if documentHash is tampered after verification", async () => {
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 0);
+      await registry.connect(verifier).issueVerification(1, 0, DOC_HASH, "Deed verified");
+      expect(await registry.isAssetVerified(1)).to.be.true;
+
+      const tamperedHash = ethers.sha256(ethers.toUtf8Bytes("TAMPERED_DOC"));
+      await assetNFT.connect(seller).updateDocumentHash(1, tamperedHash);
+      expect(await registry.isAssetVerified(1)).to.be.false;
+    });
+
+    it("rejects royalty >10%, empty URI, and expires ERC-4907 automatically", async () => {
       await expect(assetNFT.connect(seller).mintAsset("", 0, DOC_HASH, 100)).to.be.revertedWithCustomError(
         assetNFT,
         "EmptyTokenURI",
@@ -90,258 +119,522 @@ describe("VeriAsset Platform", function () {
         assetNFT,
         "RoyaltyTooHigh",
       );
-    });
 
-    it("handles ERC-4907 user assignment and automatic expiration", async () => {
       await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 0);
       const now = await time.latest();
-      const expires = now + 3600;
-
-      await assetNFT.connect(seller).setUser(1, buyer.address, expires);
+      await assetNFT.connect(seller).setUser(1, buyer.address, now + 3600);
       expect(await assetNFT.userOf(1)).to.equal(buyer.address);
-      expect(await assetNFT.userExpires(1)).to.equal(expires);
-
-      await time.increaseTo(expires + 1);
+      await time.increase(3601);
       expect(await assetNFT.userOf(1)).to.equal(ethers.ZeroAddress);
     });
   });
 
-  describe("AssetAttestationRegistry", () => {
-    it("allows category-authorized verifier to issue and revoke attestation, blocks unauthorized category", async () => {
-      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 1, DOC_HASH, 0); // Vehicle (1)
-      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 3, DOC_HASH, 0); // Luxury (3)
-
-      const tx = await registry.connect(verifier).issueVerification(1, 2, DOC_HASH, "ODO verified");
-      await tx.wait();
-      expect(await registry.isAssetVerified(1)).to.be.true;
-
-      await expect(
-        registry.connect(verifier).issueVerification(2, 1, DOC_HASH, "Should fail"),
-      ).to.be.revertedWithCustomError(registry, "UnauthorizedCategoryVerifier");
-
-      const atts = await registry.getAssetAttestations(1);
-      expect(atts.length).to.equal(1);
-      await registry.connect(verifier).revokeAttestation(atts[0].uid);
-      expect(await registry.isAssetVerified(1)).to.be.false;
-    });
-  });
-
-  describe("ReputationSBT (ERC-5192)", () => {
-    it("locks soulbound tokens and reverts on transfer", async () => {
+  describe("ReputationSBT (ERC-5192) & Anti-Wash-Trading", () => {
+    it("blocks transfers and approvals on Soulbound Tokens", async () => {
       const MINTER_ROLE = await sbt.MINTER_ROLE();
       await sbt.grantRole(MINTER_ROLE, admin.address);
-
-      await expect(sbt.mintBadge(seller.address, 1, "ipfs://badge"))
-        .to.emit(sbt, "Locked")
-        .withArgs(1n);
-
+      await sbt.mintBadge(seller.address, 1, "ipfs://badge");
       expect(await sbt.locked(1)).to.be.true;
 
       await expect(sbt.connect(seller).transferFrom(seller.address, buyer.address, 1)).to.be.revertedWithCustomError(
         sbt,
         "SoulboundNonTransferable",
       );
-    });
-  });
-
-  describe("Sale Escrow + Royalties + SBT + Verified Review", () => {
-    it("completes full sale escrow lifecycle atomically with pull-payment & SBT", async () => {
-      // Original creator (admin) mints with 5% royalty and transfers to seller
-      await assetNFT.connect(admin).mintAsset(SAMPLE_URI, 1, DOC_HASH, 500);
-      await assetNFT.connect(admin).transferFrom(admin.address, seller.address, 1);
-
-      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
-      const price = ethers.parseEther("2.0");
-      await marketplace.connect(seller).listAssetForSale(1, price, 86400);
-
-      // Fund escrow
-      await marketplace.connect(buyer).fundPurchase(1, { value: price });
-      expect(await assetNFT.ownerOf(1)).to.equal(await marketplace.getAddress());
-
-      // Seller marks delivered, buyer confirms receipt
-      await marketplace.connect(seller).markDelivered(1);
-      await marketplace.connect(buyer).confirmReceipt(1);
-
-      expect(await assetNFT.ownerOf(1)).to.equal(buyer.address);
-
-      // 5% royalty (0.1 ETH) to admin, 1.9 ETH to seller via pull-payment
-      expect(await marketplace.pendingWithdrawals(admin.address)).to.equal(ethers.parseEther("0.1"));
-      expect(await marketplace.pendingWithdrawals(seller.address)).to.equal(ethers.parseEther("1.9"));
-
-      const sellerBalBefore = await ethers.provider.getBalance(seller.address);
-      const withdrawTx = await marketplace.connect(seller).withdraw();
-      const receipt = await withdrawTx.wait();
-      const gasUsed = receipt!.gasUsed * receipt!.gasPrice;
-      const sellerBalAfter = await ethers.provider.getBalance(seller.address);
-      expect(sellerBalAfter - sellerBalBefore + gasUsed).to.equal(ethers.parseEther("1.9"));
-
-      // SBTs auto-minted for both seller and buyer
-      expect((await sbt.getBadgesOf(seller.address)).length).to.equal(1);
-      expect((await sbt.getBadgesOf(buyer.address)).length).to.equal(1);
-
-      // Verified post-escrow review
-      await marketplace.connect(buyer).submitReview(1, 5, "Xe dung mo ta, giao nhanh");
-      const rep = await registry.getUserReputation(seller.address);
-      expect(rep.completedDeals).to.equal(1n);
-      expect(rep.totalReviews).to.equal(1n);
-      expect(rep.totalScore).to.equal(5n);
-
-      await expect(marketplace.connect(buyer).submitReview(1, 4, "Duplicate")).to.be.revertedWithCustomError(
-        marketplace,
-        "AlreadyReviewed",
+      await expect(sbt.connect(seller).approve(buyer.address, 1)).to.be.revertedWithCustomError(
+        sbt,
+        "SoulboundNonTransferable",
+      );
+      await expect(sbt.connect(seller).setApprovalForAll(buyer.address, true)).to.be.revertedWithCustomError(
+        sbt,
+        "SoulboundNonTransferable",
       );
     });
 
-    it("allows seller to claim payment after delivery deadline", async () => {
+    it("F-12: does NOT mint SBT for dust 1 wei wash trades", async () => {
       await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
       await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
-      const price = ethers.parseEther("1");
-      await marketplace.connect(seller).listAssetForSale(1, price, 3600);
-      await marketplace.connect(buyer).fundPurchase(1, { value: price });
+      await marketplace.connect(seller).listAssetForSale(1, 1000n, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: 1000n });
+      await marketplace.connect(buyer).confirmReceipt(1);
+
+      expect((await sbt.getBadgesOf(seller.address)).length).to.equal(0);
+      expect((await sbt.getBadgesOf(buyer.address)).length).to.equal(0);
+    });
+  });
+
+  describe("Sale Escrow (ETH & VUSDC), Timeouts, Royalties, Fee & Anti-Griefing", () => {
+    it("F-01: rejects short escrowDuration (<1 day) and resets inspection window on markDelivered", async () => {
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 1, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      await expect(
+        marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), 60),
+      ).to.be.revertedWithCustomError(marketplace, "InvalidDuration");
+
+      await marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: ethers.parseEther("1") });
+      await time.increase(ONE_DAY - 10);
       await marketplace.connect(seller).markDelivered(1);
 
+      // Seller cannot immediately claim receipt; buyer gets full 2-day INSPECTION_WINDOW
       await expect(marketplace.connect(seller).confirmReceipt(1)).to.be.revertedWithCustomError(
         marketplace,
         "DeadlineNotReached",
       );
-
-      await time.increase(3601);
+      await time.increase(2 * ONE_DAY + 1);
       await marketplace.connect(seller).confirmReceipt(1);
       expect(await assetNFT.ownerOf(1)).to.equal(buyer.address);
-      expect(await marketplace.pendingWithdrawals(seller.address)).to.equal(price);
+    });
+
+    it("F-03: allows buyer to reclaim 100% funds via claimRefundAfterTimeout if seller vanishes", async () => {
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      const price = ethers.parseEther("1.0");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: price });
+
+      await expect(marketplace.connect(buyer).claimRefundAfterTimeout(1)).to.be.revertedWithCustomError(
+        marketplace,
+        "DeadlineNotReached",
+      );
+
+      await time.increase(ONE_DAY + 1);
+      await marketplace.connect(buyer).claimRefundAfterTimeout(1);
+      expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(price);
+      expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
+    });
+
+    it("completes full sale with 0.5% protocol fee + 5% ERC-2981 royalty + SBT + review", async () => {
+      await assetNFT.connect(admin).mintAsset(SAMPLE_URI, 1, DOC_HASH, 500); // 5% royalty
+      await assetNFT.connect(admin).transferFrom(admin.address, seller.address, 1);
+
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      const price = ethers.parseEther("2.0");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: price });
+      await marketplace.connect(seller).markDelivered(1);
+      await marketplace.connect(buyer).confirmReceipt(1);
+
+      // Protocol fee: 0.5% of 2.0 = 0.01 ETH -> admin (feeRecipient)
+      // Remaining: 1.99 ETH; 5% royalty of 1.99 = 0.0995 ETH -> admin (creator)
+      // Total admin = 0.1095 ETH; seller = 1.8905 ETH
+      expect(await marketplace.pendingWithdrawals(admin.address)).to.equal(ethers.parseEther("0.1095"));
+      expect(await marketplace.pendingWithdrawals(seller.address)).to.equal(ethers.parseEther("1.8905"));
+      expect((await sbt.getBadgesOf(seller.address)).length).to.equal(1);
+
+      await marketplace.connect(buyer).submitReview(1, 5, "Xe chuan");
+      const rep = await registry.getUserReputation(seller.address);
+      expect(rep.totalScore).to.equal(5n);
+    });
+
+    it("supports ERC-20 MockUSDC escrow end-to-end with withdrawToken", async () => {
+      const price = ethers.parseEther("2500");
+      await mockUSDC.connect(buyer).faucetMint(price);
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+
+      await marketplace.connect(seller).listAssetForSaleWithToken(1, await mockUSDC.getAddress(), price, ONE_DAY);
+      await mockUSDC.connect(buyer).approve(await marketplace.getAddress(), price);
+      await marketplace.connect(buyer).fundPurchaseWithToken(1);
+      await marketplace.connect(buyer).confirmReceipt(1);
+
+      const expectedSeller = price - (price * 50n) / 10000n;
+      expect(await marketplace.pendingTokenWithdrawals(seller.address, await mockUSDC.getAddress())).to.equal(
+        expectedSeller,
+      );
+      await marketplace.connect(seller).withdrawToken(await mockUSDC.getAddress());
+      expect(await mockUSDC.balanceOf(seller.address)).to.equal(expectedSeller);
+    });
+
+    it("F-05 & Attack Test: MaliciousNFTReceiver cannot brick settlement; ReentrancyAttacker fails", async () => {
+      const ReceiverFactory = await ethers.getContractFactory("MaliciousNFTReceiver");
+      const badReceiver = await ReceiverFactory.deploy(await marketplace.getAddress());
+
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      const price = ethers.parseEther("1.0");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await badReceiver.buyListing(1, { value: price });
+
+      await marketplace.connect(seller).markDelivered(1);
+      await time.increase(2 * ONE_DAY + 1);
+      // Settlement succeeds despite reverting onERC721Received; NFT queues in claimableNFT
+      await marketplace.connect(seller).confirmReceipt(1);
+      expect(await marketplace.pendingWithdrawals(seller.address)).to.equal(ethers.parseEther("0.995"));
+      expect(await marketplace.claimableNFT(1)).to.equal(await badReceiver.getAddress());
+
+      // Reentrancy attack on withdraw
+      const AttackerFactory = await ethers.getContractFactory("ReentrancyAttacker");
+      const attacker = await AttackerFactory.deploy(await marketplace.getAddress());
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 3, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 2);
+      await marketplace.connect(seller).listAssetForAuction(2, ethers.parseEther("0.5"), ONE_DAY);
+      await attacker.attackBid(2, { value: ethers.parseEther("0.6") });
+      await marketplace.connect(bidder2).placeBid(2, { value: ethers.parseEther("1.0") });
+
+      const marketBalBefore = await ethers.provider.getBalance(await marketplace.getAddress());
+      await attacker.attackWithdraw();
+      const marketBalAfter = await ethers.provider.getBalance(await marketplace.getAddress());
+      // Attacker could only withdraw its own 0.6 ETH once
+      expect(marketBalBefore - marketBalAfter).to.equal(ethers.parseEther("0.6"));
     });
   });
 
-  describe("Rental Mode (ERC-4907 + Deposit Escrow)", () => {
-    it("grants ERC-4907 user rights, expires automatically, and refunds security deposit", async () => {
+  describe("F-04: Two-Step Rental Checkout + Inspection Window", () => {
+    it("prevents renter from draining deposit immediately and allows landlord dispute or delayed claim", async () => {
       await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 0);
       await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
 
       const pricePerDay = ethers.parseEther("0.1");
       const deposit = ethers.parseEther("0.5");
       await marketplace.connect(seller).listAssetForRent(1, pricePerDay, deposit, 10);
+      await marketplace.connect(buyer).rentAsset(1, 3, { value: pricePerDay * 3n + deposit });
 
-      const totalPaid = pricePerDay * 3n + deposit; // 0.8 ETH
-      await marketplace.connect(buyer).rentAsset(1, 3, { value: totalPaid });
-
-      expect(await assetNFT.userOf(1)).to.equal(buyer.address);
-
-      await time.increase(3 * 86400 + 1);
+      // Renter requests checkout -> revokes ERC-4907 and starts 1-day inspection window
+      await marketplace.connect(buyer).requestRentalCheckout(1);
       expect(await assetNFT.userOf(1)).to.equal(ethers.ZeroAddress);
 
-      await marketplace.connect(seller).completeRental(1);
-      expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
-      expect(await marketplace.pendingWithdrawals(seller.address)).to.equal(ethers.parseEther("0.3"));
+      // Renter cannot drain deposit immediately
+      await expect(marketplace.connect(buyer).completeRental(1)).to.be.revertedWithCustomError(
+        marketplace,
+        "DeadlineNotReached",
+      );
+
+      // After 1-day inspection window without landlord dispute, renter completes & reclaims deposit
+      await time.increase(ONE_DAY + 1);
+      await marketplace.connect(buyer).completeRental(1);
       expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(deposit);
+      expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
     });
   });
 
-  describe("English Auction", () => {
-    it("tracks bids, refunds outbid user via pull-payment, and finalizes into escrow", async () => {
+  describe("F-09: English Auction 5% Min Increment & Anti-Sniping", () => {
+    it("enforces 5% min increment and extends deadline on last-minute bid", async () => {
       await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 3, DOC_HASH, 0);
       await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      await marketplace.connect(seller).listAssetForAuction(1, ethers.parseEther("1.0"), ONE_DAY);
 
-      await marketplace.connect(seller).listAssetForAuction(1, ethers.parseEther("0.5"), 3600);
-      await marketplace.connect(buyer).placeBid(1, { value: ethers.parseEther("0.6") });
-      await marketplace.connect(bidder2).placeBid(1, { value: ethers.parseEther("1.0") });
+      await marketplace.connect(buyer).placeBid(1, { value: ethers.parseEther("1.0") });
+      await expect(
+        marketplace.connect(bidder2).placeBid(1, { value: ethers.parseEther("1.01") }),
+      ).to.be.revertedWithCustomError(marketplace, "BidTooLow");
 
-      expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(ethers.parseEther("0.6"));
-
-      await time.increase(3601);
-      await marketplace.finalizeAuction(1);
-
-      const listing = await marketplace.getListing(1);
-      expect(listing.status).to.equal(1n); // Funded escrow
-      expect(listing.buyer).to.equal(bidder2.address);
-
-      await marketplace.connect(bidder2).confirmReceipt(1);
-      expect(await assetNFT.ownerOf(1)).to.equal(bidder2.address);
-      expect(await marketplace.pendingWithdrawals(seller.address)).to.equal(ethers.parseEther("1.0"));
+      // Jump to 2 minutes before deadline and place valid +5% bid -> extends deadline by 10 min
+      const listingBefore = await marketplace.getListing(1);
+      await time.increaseTo(Number(listingBefore.deadline) - 120);
+      await marketplace.connect(bidder2).placeBid(1, { value: ethers.parseEther("1.05") });
+      const listingAfter = await marketplace.getListing(1);
+      expect(listingAfter.deadline).to.be.gt(listingBefore.deadline);
     });
   });
 
-  describe("Commit-Reveal Dispute Resolution", () => {
-    it("executes blinded commit-reveal arbitration and splits escrowed funds proportionally", async () => {
+  describe("F-02 & F-06: Commit-Reveal Median, Conflict Check, Slashing & Deadlock Escape", () => {
+    it("enforces median against outlier, blocks parties from voting, slashes non-revealer, mints TopArbitrator SBT", async () => {
       await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
       await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
       const price = ethers.parseEther("1.0");
-      await marketplace.connect(seller).listAssetForSale(1, price, 86400);
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
       await marketplace.connect(buyer).fundPurchase(1, { value: price });
-
       await marketplace.connect(buyer).openDispute(1, "ipfs://evidence");
-      const listing = await marketplace.getListing(1);
-      const disputeId = listing.disputeId;
+      const disputeId = (await marketplace.getListing(1)).disputeId;
 
-      const salt1 = ethers.id("secret-salt-1");
-      const salt2 = ethers.id("secret-salt-2");
-      const share1 = 8000; // 80% buyer
-      const share2 = 6000; // 60% buyer -> avg 70% buyer (7000 bps)
-
-      const commit1 = ethers.solidityPackedKeccak256(
+      // Buyer or seller cannot commit even if they stake as arbiter
+      await disputeCourt.connect(buyer).stakeAsArbiter({ value: ethers.parseEther("0.1") });
+      const badCommit = ethers.solidityPackedKeccak256(
         ["uint16", "bytes32", "address"],
-        [share1, salt1, arbiter1.address],
+        [10000, ethers.id("x"), buyer.address],
       );
-      const commit2 = ethers.solidityPackedKeccak256(
-        ["uint16", "bytes32", "address"],
-        [share2, salt2, arbiter2.address],
+      await expect(disputeCourt.connect(buyer).commitVote(disputeId, badCommit)).to.be.revertedWithCustomError(
+        disputeCourt,
+        "PartyCannotArbitrate",
       );
 
-      await disputeCourt.connect(arbiter1).commitVote(disputeId, commit1);
-      await disputeCourt.connect(arbiter2).commitVote(disputeId, commit2);
+      // 3 honest/mixed arbiters commit: 6000, 7000, and outlier 0 (with arbiter3 never revealing!)
+      const s1 = ethers.id("s1");
+      const s2 = ethers.id("s2");
+      const s3 = ethers.id("s3");
+      const c1 = ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [6000, s1, arbiter1.address]);
+      const c2 = ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [7000, s2, arbiter2.address]);
+      const c3 = ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [0, s3, arbiter3.address]);
+
+      await disputeCourt.connect(arbiter1).commitVote(disputeId, c1);
+      await disputeCourt.connect(arbiter2).commitVote(disputeId, c2);
+      await disputeCourt.connect(arbiter3).commitVote(disputeId, c3);
+
+      // Advance after commitDeadline
+      await time.increase(ONE_DAY + 1);
       await disputeCourt.advanceToReveal(disputeId);
 
-      // Invalid salt must revert
-      await expect(
-        disputeCourt.connect(arbiter1).revealVote(disputeId, share1, ethers.id("wrong")),
-      ).to.be.revertedWithCustomError(disputeCourt, "InvalidRevealHash");
+      await disputeCourt.connect(arbiter1).revealVote(disputeId, 6000, s1);
+      await disputeCourt.connect(arbiter2).revealVote(disputeId, 7000, s2);
+      // arbiter3 fails to reveal; wait until revealDeadline so arbiter3 gets slashed!
+      await time.increase(ONE_DAY + 1);
 
-      await disputeCourt.connect(arbiter1).revealVote(disputeId, share1, salt1);
-      await disputeCourt.connect(arbiter2).revealVote(disputeId, share2, salt2);
+      const stakeBefore = await disputeCourt.arbiterStake(arbiter3.address);
       await disputeCourt.finalizeDispute(disputeId);
+      const stakeAfter = await disputeCourt.arbiterStake(arbiter3.address);
 
-      // Avg buyerShareBps = 7000 (>= 5000 -> Refunded, NFT returns to seller)
-      expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(ethers.parseEther("0.7"));
-      expect(await marketplace.pendingWithdrawals(seller.address)).to.equal(ethers.parseEther("0.3"));
+      expect(stakeBefore - stakeAfter).to.equal(ethers.parseEther("0.01")); // Slashed!
+      // Median of [6000, 7000] = 6500 bps -> Buyer gets 0.65 ETH
+      expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(ethers.parseEther("0.65"));
+      expect(await sbt.hasBadge(arbiter1.address, 2)).to.be.true; // TopArbitrator SBT minted!
+    });
+
+    it("F-02: resolves expired dispute with 0 commits via resolveExpiredDispute", async () => {
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      const price = ethers.parseEther("1.0");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: price });
+      await marketplace.connect(buyer).openDispute(1, "ipfs://no-arbiter");
+
+      await time.increase(ONE_DAY + 1);
+      await disputeCourt.resolveExpiredDispute(1);
+      expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(price);
       expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
     });
   });
 
-  describe("Pause & Access Control & View Helpers", () => {
-    it("allows admin to pause/unpause, update doc hash, cancel listing, and query view helpers", async () => {
+  describe("F-10: Pause Allows Exit Flows", () => {
+    it("blocks new listings when paused, but still allows confirmReceipt & withdraw", async () => {
       await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 0);
-      const newHash = ethers.sha256(ethers.toUtf8Bytes("UPDATED_DOC"));
-      await assetNFT.connect(seller).updateDocumentHash(1, newHash);
-      expect(await assetNFT.verifyDocumentHash(1, newHash)).to.be.true;
-      expect(await assetNFT.totalAssets()).to.equal(1n);
-      expect((await assetNFT.getAllAssets()).length).to.equal(1);
-      expect((await assetNFT.getAssetsByOwner(seller.address)).length).to.equal(1);
-
-      expect((await registry.getAllVerifiers()).length).to.equal(1);
-      await registry.connect(admin).revokeVerifier(verifier.address);
-      expect(await registry.isRegisteredVerifier(verifier.address)).to.be.false;
-
       await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
-      await marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), 3600);
-      expect(await marketplace.totalListings()).to.equal(1n);
-      expect((await marketplace.getAllListings()).length).to.equal(1);
-
-      await marketplace.connect(seller).cancelListing(1);
-      expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
-
-      await expect(marketplace.connect(seller).withdraw()).to.be.revertedWithCustomError(
-        marketplace,
-        "NothingToWithdraw",
-      );
+      const price = ethers.parseEther("1.0");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: price });
 
       await marketplace.connect(admin).pause();
-      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
-      await expect(marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), 3600)).to.be.revertedWith(
+
+      // New listing blocked
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 2);
+      await expect(marketplace.connect(seller).listAssetForSale(2, price, ONE_DAY)).to.be.revertedWith(
         "Pausable: paused",
       );
 
-      await marketplace.connect(admin).unpause();
-      await marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), 3600);
-      expect(await assetNFT.ownerOf(1)).to.equal(await marketplace.getAddress());
+      // Existing buyer can still confirmReceipt and seller can withdraw
+      await marketplace.connect(buyer).confirmReceipt(1);
+      await marketplace.connect(seller).withdraw();
+      expect(await assetNFT.ownerOf(1)).to.equal(buyer.address);
+    });
+  });
+
+  describe("Comprehensive Edge-Case & Revert Coverage (All Contracts)", () => {
+    it("covers AssetPassportNFT updateDocumentHash, setUser guards, pause/unpause, and beneficialOwnerOf", async () => {
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 250);
+      expect(await assetNFT.beneficialOwnerOf(1)).to.equal(seller.address);
+
+      await expect(assetNFT.connect(buyer).updateDocumentHash(1, ethers.id("bad"))).to.be.revertedWithCustomError(
+        assetNFT,
+        "UnauthorizedOperator",
+      );
+      await expect(assetNFT.connect(buyer).setUser(1, buyer.address, 9999999999n)).to.be.revertedWithCustomError(
+        assetNFT,
+        "UnauthorizedOperator",
+      );
+
+      await assetNFT.connect(seller).updateDocumentHash(1, ethers.id("updated-doc"));
+      expect(await assetNFT.verifyDocumentHash(1, ethers.id("updated-doc"))).to.be.true;
+      expect((await assetNFT.getAllAssets()).length).to.equal(1);
+      const [, totalAssets] = await assetNFT.getAssetsPaginated(10, 5);
+      expect(totalAssets).to.equal(1);
+
+      await assetNFT.connect(admin).pause();
+      await expect(assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 0)).to.be.revertedWith(
+        "Pausable: paused",
+      );
+      await assetNFT.connect(admin).unpause();
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 1, DOC_HASH, 0);
+      expect(await assetNFT.totalAssets()).to.equal(2);
+    });
+
+    it("covers AssetAttestationRegistry verifier management, revoke, and review validation reverts", async () => {
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 0);
+
+      // Issue verification and test revoke permissions
+      const uidTx = await registry.connect(verifier).issueVerification(1, 0, DOC_HASH, "Verified Land Deed");
+      const receipt = await uidTx.wait();
+      const event = receipt?.logs
+        .map(log => {
+          try {
+            return registry.interface.parseLog(log);
+          } catch {
+            return null;
+          }
+        })
+        .find(x => x && x.name === "AttestationIssued");
+      const uid = event?.args.uid;
+
+      await expect(registry.connect(buyer).revokeAttestation(uid)).to.be.revertedWithCustomError(
+        registry,
+        "NotAttesterOrAdmin",
+      );
+      await registry.connect(verifier).revokeAttestation(uid);
+      expect(await registry.isAssetVerified(1)).to.be.false;
+
+      // Deactivate verifier & test unauthorized category revert
+      await registry.connect(admin).revokeVerifier(verifier.address);
+      await expect(
+        registry.connect(verifier).issueVerification(1, 0, DOC_HASH, "After revoke"),
+      ).to.be.revertedWithCustomError(registry, "UnauthorizedCategoryVerifier");
+
+      // Verifier validation & review rating validation
+      await expect(
+        registry.connect(admin).registerVerifier(ethers.ZeroAddress, "Bad", [0]),
+      ).to.be.revertedWithCustomError(registry, "InvalidVerifierAddress");
+      await expect(registry.connect(admin).registerVerifier(verifier.address, "", [0])).to.be.revertedWithCustomError(
+        registry,
+        "EmptyOrgName",
+      );
+      await expect(registry.connect(verifier).issueVerification(1, 4, DOC_HASH, "No")).to.be.revertedWithCustomError(
+        registry,
+        "InvalidAttestationTypeForVerifier",
+      );
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      const price = ethers.parseEther("1.0");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: price });
+      await marketplace.connect(buyer).confirmReceipt(1);
+
+      await expect(marketplace.connect(buyer).submitReview(1, 0, "Invalid low rating")).to.be.revertedWithCustomError(
+        registry,
+        "InvalidRating",
+      );
+      await marketplace.connect(buyer).submitReview(1, 5, "Great experience");
+      await expect(marketplace.connect(buyer).submitReview(1, 4, "Duplicate")).to.be.revertedWithCustomError(
+        marketplace,
+        "AlreadyReviewed",
+      );
+    });
+
+    it("covers ReputationSBT ERC-5192 locked(), supportsInterface(), and MINTER_ROLE guard", async () => {
+      const IERC5192_ID = "0xb45a3c0e";
+      expect(await sbt.supportsInterface(IERC5192_ID)).to.be.true;
+
+      await expect(sbt.connect(buyer).mintBadge(buyer.address, 0, SAMPLE_URI)).to.be.reverted;
+
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 0, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      const price = ethers.parseEther("0.1");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: price });
+      await marketplace.connect(buyer).confirmReceipt(1);
+
+      const badges = await sbt.getBadgesOf(buyer.address);
+      expect(badges.length).to.equal(1);
+      expect(await sbt.locked(badges[0].tokenId)).to.be.true;
+      await expect(sbt.locked(999)).to.be.revertedWithCustomError(sbt, "BadgeDoesNotExist");
+    });
+
+    it("covers DisputeResolution staking guards, reveal mismatch, zero-address & pagination", async () => {
+      await expect(disputeCourt.connect(bidder2).stakeAsArbiter({ value: 0 })).to.be.revertedWithCustomError(
+        disputeCourt,
+        "ZeroStake",
+      );
+      await disputeCourt.connect(bidder2).stakeAsArbiter({ value: ethers.parseEther("0.01") });
+      expect(await disputeCourt.hasRole(await disputeCourt.ARBITER_ROLE(), bidder2.address)).to.be.false;
+      await expect(disputeCourt.connect(bidder2).unstakeArbiter(0)).to.be.revertedWithCustomError(
+        disputeCourt,
+        "InvalidUnstakeAmount",
+      );
+      await expect(disputeCourt.connect(admin).setMarketplace(ethers.ZeroAddress)).to.be.revertedWithCustomError(
+        disputeCourt,
+        "ZeroAddress",
+      );
+
+      // Re-setting marketplace updates role cleanly
+      await disputeCourt.connect(admin).setMarketplace(await marketplace.getAddress());
+
+      // Top up above minArbiterStake grants role, then unstake when idle revokes role
+      await disputeCourt.connect(bidder2).stakeAsArbiter({ value: ethers.parseEther("0.05") });
+      expect(await disputeCourt.hasRole(await disputeCourt.ARBITER_ROLE(), bidder2.address)).to.be.true;
+      await disputeCourt.connect(bidder2).unstakeArbiter(ethers.parseEther("0.06"));
+      expect(await disputeCourt.arbiterStake(bidder2.address)).to.equal(0n);
+
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      await marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1.0"), ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: ethers.parseEther("1.0") });
+      await marketplace.connect(buyer).openDispute(1, "ipfs://dispute-checks");
+
+      const salt1 = ethers.id("secret-1");
+      const commit1 = ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [5000, salt1, arbiter1.address]);
+      await disputeCourt.connect(arbiter1).commitVote(1, commit1);
+      await expect(disputeCourt.connect(arbiter1).commitVote(1, commit1)).to.be.revertedWithCustomError(
+        disputeCourt,
+        "AlreadyCommitted",
+      );
+      await expect(
+        disputeCourt.connect(arbiter1).unstakeArbiter(ethers.parseEther("0.05")),
+      ).to.be.revertedWithCustomError(disputeCourt, "ActiveCommitsPending");
+
+      const salt2 = ethers.id("secret-2");
+      const commit2 = ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [5000, salt2, arbiter2.address]);
+      await disputeCourt.connect(arbiter2).commitVote(1, commit2);
+      await time.increase(ONE_DAY + 1);
+      await disputeCourt.advanceToReveal(1);
+
+      await expect(
+        disputeCourt.connect(arbiter1).revealVote(1, 5000, ethers.id("wrong-salt")),
+      ).to.be.revertedWithCustomError(disputeCourt, "InvalidRevealHash");
+
+      const pagedDisputes = await disputeCourt.getDisputesPaginated(0, 10);
+      expect(await disputeCourt.totalDisputes()).to.equal(1);
+      expect(pagedDisputes.length).to.equal(1);
+    });
+
+    it("covers AssetMarketplaceEscrow cancel, auction zero-bid finalize, validation reverts & MockUSDC limit", async () => {
+      await expect(mockUSDC.connect(buyer).faucetMint(ethers.parseEther("10001"))).to.be.revertedWithCustomError(
+        mockUSDC,
+        "ExceedsFaucetLimit",
+      );
+
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 3, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+
+      await expect(marketplace.connect(seller).listAssetForSale(1, 0, ONE_DAY)).to.be.revertedWithCustomError(
+        marketplace,
+        "InvalidPrice",
+      );
+      await expect(
+        marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1.0"), 60),
+      ).to.be.revertedWithCustomError(marketplace, "InvalidDuration");
+
+      await marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1.0"), ONE_DAY);
+      await expect(marketplace.connect(buyer).cancelListing(1)).to.be.revertedWithCustomError(marketplace, "NotSeller");
+      await expect(
+        marketplace.connect(seller).fundPurchase(1, { value: ethers.parseEther("1.0") }),
+      ).to.be.revertedWithCustomError(marketplace, "SellerCannotBuyOwnAsset");
+      await expect(
+        marketplace.connect(buyer).fundPurchase(1, { value: ethers.parseEther("0.5") }),
+      ).to.be.revertedWithCustomError(marketplace, "IncorrectPaymentAmount");
+
+      // Seller cancels & NFT returns safely
+      await marketplace.connect(seller).cancelListing(1);
+      expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
+
+      // Auction with 0 bids returns NFT on finalizeAuction after deadline
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      await marketplace.connect(seller).listAssetForAuction(1, ethers.parseEther("1.0"), ONE_DAY);
+      await expect(
+        marketplace.connect(seller).placeBid(2, { value: ethers.parseEther("1.1") }),
+      ).to.be.revertedWithCustomError(marketplace, "SellerCannotBuyOwnAsset");
+      await expect(marketplace.finalizeAuction(2)).to.be.revertedWithCustomError(marketplace, "AuctionStillRunning");
+
+      await time.increase(ONE_DAY + 1);
+      await marketplace.finalizeAuction(2);
+      expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
+
+      // Nothing to withdraw checks & pagination check
+      await expect(marketplace.connect(bidder2).withdraw()).to.be.revertedWithCustomError(
+        marketplace,
+        "NothingToWithdraw",
+      );
+      await expect(
+        marketplace.connect(bidder2).withdrawToken(await mockUSDC.getAddress()),
+      ).to.be.revertedWithCustomError(marketplace, "NothingToWithdraw");
+      const pagedListings = await marketplace.getListingsPaginated(0, 10);
+      expect(await marketplace.totalListings()).to.equal(2);
+      expect(pagedListings.length).to.equal(2);
     });
   });
 });

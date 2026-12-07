@@ -2,16 +2,22 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { formatEther } from "viem";
+import { formatEther, parseEther } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { BanknotesIcon, KeyIcon, LockClosedIcon, ShieldCheckIcon, StarIcon } from "@heroicons/react/24/outline";
 import { AssetCard } from "~~/components/AssetCard";
 import { Address, RainbowKitCustomConnectButton } from "~~/components/scaffold-eth";
-import { useScaffoldReadContract, useScaffoldWriteContract } from "~~/hooks/scaffold-eth";
+import { useDeployedContractInfo, useScaffoldReadContract, useScaffoldWriteContract } from "~~/hooks/scaffold-eth";
 import { useTargetNetwork } from "~~/hooks/scaffold-eth/useTargetNetwork";
 import { useVeriAssetData } from "~~/hooks/useVeriAssetData";
 import { notification } from "~~/utils/scaffold-eth";
-import { BADGE_LABELS, ESCROW_STATUS_LABELS, MODE_LABELS, formatTimeRemaining } from "~~/utils/veriasset";
+import {
+  BADGE_LABELS,
+  ESCROW_STATUS_LABELS,
+  MODE_LABELS,
+  formatTimeRemaining,
+  getCurrencySymbol,
+} from "~~/utils/veriasset";
 
 export default function AccountPage() {
   const { address } = useAccount();
@@ -19,11 +25,27 @@ export default function AccountPage() {
   const publicClient = usePublicClient({ chainId: targetNetwork.id });
 
   const { assets, listings, refetchAll } = useVeriAssetData();
+  const { data: usdcContract } = useDeployedContractInfo("MockUSDC");
   const { writeContractAsync: writeMarket } = useScaffoldWriteContract("AssetMarketplaceEscrow");
+  const { writeContractAsync: writeUSDC } = useScaffoldWriteContract("MockUSDC");
 
   const { data: pendingWei, refetch: refetchPending } = useScaffoldReadContract({
     contractName: "AssetMarketplaceEscrow",
     functionName: "pendingWithdrawals",
+    args: [address],
+    watch: false,
+  });
+
+  const { data: pendingTokenWei, refetch: refetchPendingToken } = useScaffoldReadContract({
+    contractName: "AssetMarketplaceEscrow",
+    functionName: "pendingTokenWithdrawals",
+    args: [address, usdcContract?.address],
+    watch: false,
+  });
+
+  const { data: usdcBalanceRaw, refetch: refetchUsdcBalance } = useScaffoldReadContract({
+    contractName: "MockUSDC",
+    functionName: "balanceOf",
     args: [address],
     watch: false,
   });
@@ -63,7 +85,9 @@ export default function AccountPage() {
   const myOwnedAssets = assets.filter(
     a =>
       a.owner.toLowerCase() === lower ||
-      (a.latestListing && a.latestListing.seller.toLowerCase() === lower && a.latestListing.status <= 2),
+      (a.latestListing &&
+        a.latestListing.seller.toLowerCase() === lower &&
+        (a.latestListing.status <= 2 || a.latestListing.status === 7)),
   );
   const myRentingAssets = assets.filter(a => a.activeUser.toLowerCase() === lower);
   const myDeals = listings.filter(l => l.seller.toLowerCase() === lower || l.buyer.toLowerCase() === lower);
@@ -75,6 +99,8 @@ export default function AccountPage() {
   const totalScore = rep ? Number(rep.totalScore) : 0;
   const avgRating = totalReviews > 0 ? (totalScore / totalReviews).toFixed(1) : "—";
   const pendingEth = pendingWei ? BigInt(pendingWei as unknown as bigint) : 0n;
+  const pendingVusdc = pendingTokenWei ? BigInt(pendingTokenWei as unknown as bigint) : 0n;
+  const walletVusdc = usdcBalanceRaw ? BigInt(usdcBalanceRaw as unknown as bigint) : 0n;
 
   const handleWithdraw = async () => {
     if (!publicClient || pendingEth === 0n) return;
@@ -86,6 +112,42 @@ export default function AccountPage() {
       await Promise.all([refetchPending(), refetchAll()]);
     } catch (err: any) {
       notification.error(err?.shortMessage || "Rút tiền thất bại");
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
+  const handleWithdrawToken = async () => {
+    if (!publicClient || !usdcContract || pendingVusdc === 0n) return;
+    setWithdrawing(true);
+    try {
+      const tx = await writeMarket({
+        functionName: "withdrawToken",
+        args: [usdcContract.address],
+      });
+      if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
+      notification.success(`Đã rút ${formatEther(pendingVusdc)} VUSDC về ví`);
+      await Promise.all([refetchPendingToken(), refetchUsdcBalance(), refetchAll()]);
+    } catch (err: any) {
+      notification.error(err?.shortMessage || "Rút VUSDC thất bại");
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
+  const handleFaucetUsdc = async () => {
+    if (!publicClient) return;
+    setWithdrawing(true);
+    try {
+      const tx = await writeUSDC({
+        functionName: "faucetMint",
+        args: [parseEther("1000")],
+      });
+      if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
+      notification.success("Đã nhận 1,000 VUSDC thử nghiệm vào ví");
+      await refetchUsdcBalance();
+    } catch (err: any) {
+      notification.error(err?.shortMessage || "Không thể mint VUSDC");
     } finally {
       setWithdrawing(false);
     }
@@ -136,15 +198,42 @@ export default function AccountPage() {
             </p>
           </div>
 
-          <div className="flex items-center justify-between gap-4 pt-2 border-t border-base-300">
-            <div className="font-display text-3xl font-extrabold tabular-nums">{formatEther(pendingEth)} ETH</div>
-            <button
-              disabled={withdrawing || pendingEth === 0n}
-              onClick={handleWithdraw}
-              className="btn btn-accent text-white"
-            >
-              {withdrawing ? "Đang rút..." : "Rút ETH về ví"}
-            </button>
+          <div className="space-y-3 pt-2 border-t border-base-300">
+            <div className="flex items-center justify-between gap-4">
+              <div className="font-display text-2xl font-extrabold tabular-nums">{formatEther(pendingEth)} ETH</div>
+              <button
+                disabled={withdrawing || pendingEth === 0n}
+                onClick={handleWithdraw}
+                className="btn btn-accent text-white btn-sm"
+              >
+                {withdrawing ? "Đang rút..." : "Rút ETH về ví"}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="font-display text-lg font-bold tabular-nums">{formatEther(pendingVusdc)} VUSDC</div>
+                <div className="text-[11px] text-base-content/65 tabular-nums">
+                  Số dư VUSDC trong ví: {formatEther(walletVusdc)} VUSDC
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  disabled={withdrawing}
+                  onClick={handleFaucetUsdc}
+                  className="btn btn-outline border-base-300 btn-xs"
+                >
+                  +1,000 VUSDC
+                </button>
+                <button
+                  disabled={withdrawing || pendingVusdc === 0n}
+                  onClick={handleWithdrawToken}
+                  className="btn btn-primary btn-xs"
+                >
+                  Rút VUSDC
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -257,7 +346,8 @@ export default function AccountPage() {
                         </span>
                       </td>
                       <td className="font-bold tabular-nums">
-                        {formatEther(l.escrowedAmount > 0n ? l.escrowedAmount : l.price)} ETH
+                        {formatEther(l.escrowedAmount > 0n ? l.escrowedAmount : l.price)}{" "}
+                        {getCurrencySymbol(l.paymentToken)}
                       </td>
                       <td>
                         <span className={`badge badge-sm ${ESCROW_STATUS_LABELS[l.status]?.color}`}>

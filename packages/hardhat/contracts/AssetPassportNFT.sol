@@ -9,7 +9,7 @@ import "./interfaces/IERC4907.sol";
 
 /// @title AssetPassportNFT
 /// @notice Digital Product Passport NFT supporting multi-category assets, ERC-4907 rentals,
-///         ERC-2981 secondary-sale royalties, and onchain document SHA-256 verification.
+///         ERC-2981 secondary-sale royalties, custody tracking, pagination, and SHA-256 verification.
 contract AssetPassportNFT is ERC721URIStorage, ERC2981, AccessControl, Pausable, IERC4907 {
     bytes32 public constant MARKETPLACE_ROLE = keccak256("MARKETPLACE_ROLE");
     uint96 public constant MAX_ROYALTY_BPS = 1000; // 10%
@@ -25,10 +25,10 @@ contract AssetPassportNFT is ERC721URIStorage, ERC2981, AccessControl, Pausable,
 
     struct AssetInfo {
         uint256 tokenId;
-        AssetCategory category;
         address originalCreator;
-        bytes32 documentHash;
+        AssetCategory category;
         uint64 createdAt;
+        bytes32 documentHash;
     }
 
     struct UserInfo {
@@ -39,6 +39,7 @@ contract AssetPassportNFT is ERC721URIStorage, ERC2981, AccessControl, Pausable,
     uint256 private _nextTokenId = 1;
     mapping(uint256 => AssetInfo) private _assets;
     mapping(uint256 => UserInfo) private _users;
+    mapping(uint256 => address) public custodyDepositor;
 
     event AssetMinted(
         uint256 indexed tokenId,
@@ -59,10 +60,6 @@ contract AssetPassportNFT is ERC721URIStorage, ERC2981, AccessControl, Pausable,
     }
 
     /// @notice Mint a new Digital Asset Passport NFT.
-    /// @param uri Metadata URI (IPFS, HTTP, or data URI).
-    /// @param category Asset category.
-    /// @param documentHash SHA-256 hash of legal/ownership/warranty document (bytes32(0) if none).
-    /// @param royaltyBps Secondary sale royalty in basis points (max 1000 = 10%).
     function mintAsset(
         string calldata uri,
         AssetCategory category,
@@ -82,10 +79,10 @@ contract AssetPassportNFT is ERC721URIStorage, ERC2981, AccessControl, Pausable,
 
         _assets[tokenId] = AssetInfo({
             tokenId: tokenId,
-            category: category,
             originalCreator: msg.sender,
-            documentHash: documentHash,
-            createdAt: uint64(block.timestamp)
+            category: category,
+            createdAt: uint64(block.timestamp),
+            documentHash: documentHash
         });
 
         emit AssetMinted(tokenId, msg.sender, category, documentHash, uri);
@@ -104,6 +101,13 @@ contract AssetPassportNFT is ERC721URIStorage, ERC2981, AccessControl, Pausable,
     function verifyDocumentHash(uint256 tokenId, bytes32 documentHash) external view returns (bool) {
         if (!_exists(tokenId)) revert AssetDoesNotExist(tokenId);
         return documentHash != bytes32(0) && _assets[tokenId].documentHash == documentHash;
+    }
+
+    /// @notice Returns the true owner even when the NFT is temporarily held in Marketplace custody.
+    function beneficialOwnerOf(uint256 tokenId) external view returns (address) {
+        if (!_exists(tokenId)) revert AssetDoesNotExist(tokenId);
+        address depositor = custodyDepositor[tokenId];
+        return depositor != address(0) ? depositor : ownerOf(tokenId);
     }
 
     /// @notice ERC-4907: Set a temporary renter/user and expiry timestamp.
@@ -147,6 +151,25 @@ contract AssetPassportNFT is ERC721URIStorage, ERC2981, AccessControl, Pausable,
         }
     }
 
+    /// @notice Paginated asset reader to avoid RPC/gas blowups at scale.
+    function getAssetsPaginated(
+        uint256 offset,
+        uint256 limit
+    ) external view returns (AssetInfo[] memory items, uint256 total) {
+        total = _nextTokenId - 1;
+        if (offset >= total || limit == 0) {
+            return (new AssetInfo[](0), total);
+        }
+        uint256 count = total - offset;
+        if (count > limit) {
+            count = limit;
+        }
+        items = new AssetInfo[](count);
+        for (uint256 i = 0; i < count; i++) {
+            items[i] = _assets[offset + i + 1];
+        }
+    }
+
     function getAssetsByOwner(address owner) external view returns (AssetInfo[] memory) {
         uint256 total = _nextTokenId - 1;
         uint256 count = 0;
@@ -180,6 +203,13 @@ contract AssetPassportNFT is ERC721URIStorage, ERC2981, AccessControl, Pausable,
         uint256 batchSize
     ) internal override {
         super._beforeTokenTransfer(from, to, tokenId, batchSize);
+        if (from != address(0) && to != address(0)) {
+            if (hasRole(MARKETPLACE_ROLE, to)) {
+                custodyDepositor[tokenId] = from;
+            } else if (custodyDepositor[tokenId] != address(0)) {
+                delete custodyDepositor[tokenId];
+            }
+        }
         if (from != to && _users[tokenId].user != address(0)) {
             delete _users[tokenId];
             emit UpdateUser(tokenId, address(0), 0);

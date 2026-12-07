@@ -2,6 +2,7 @@
 pragma solidity ^0.8.17;
 
 import "@openzeppelin/contracts/token/ERC721/extensions/ERC721URIStorage.sol";
+import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import "@openzeppelin/contracts/access/AccessControl.sol";
 import "./interfaces/IERC5192.sol";
 
@@ -33,6 +34,7 @@ contract ReputationSBT is ERC721URIStorage, AccessControl, IERC5192 {
     error SoulboundNonTransferable();
     error BadgeAlreadyOwned(address recipient, BadgeType badgeType);
     error BadgeDoesNotExist(uint256 tokenId);
+    error ZeroAddress();
 
     constructor() ERC721("VeriAsset Reputation Badge", "VRBADGE") {
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
@@ -43,6 +45,7 @@ contract ReputationSBT is ERC721URIStorage, AccessControl, IERC5192 {
         BadgeType badgeType,
         string calldata uri
     ) external onlyRole(MINTER_ROLE) returns (uint256 tokenId) {
+        if (to == address(0)) revert ZeroAddress();
         if (hasBadge[to][uint8(badgeType)]) {
             revert BadgeAlreadyOwned(to, badgeType);
         }
@@ -78,6 +81,14 @@ contract ReputationSBT is ERC721URIStorage, AccessControl, IERC5192 {
             result[i] = _badges[ids[i]];
         }
         return result;
+    }
+
+    function approve(address, uint256) public pure override(ERC721, IERC721) {
+        revert SoulboundNonTransferable();
+    }
+
+    function setApprovalForAll(address, bool) public pure override(ERC721, IERC721) {
+        revert SoulboundNonTransferable();
     }
 
     function _beforeTokenTransfer(

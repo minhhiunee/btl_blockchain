@@ -2,15 +2,27 @@
 
 import React from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { formatEther } from "viem";
 import { CheckBadgeIcon, DocumentCheckIcon, LockClosedIcon, ScaleIcon } from "@heroicons/react/24/solid";
 import { AssetCard } from "~~/components/AssetCard";
 import { Address } from "~~/components/scaffold-eth";
 import { useVeriAssetData } from "~~/hooks/useVeriAssetData";
-import { ASSET_CATEGORIES, resolveAssetUri } from "~~/utils/veriasset";
+import { ASSET_CATEGORIES, getCurrencySymbol, resolveAssetUri } from "~~/utils/veriasset";
 
 export default function HomePage() {
   const { assets, listings, isLoading } = useVeriAssetData();
+  const { data: indexerData } = useQuery({
+    queryKey: ["veriasset-indexer"],
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const res = await fetch("/api/indexer?limit=6");
+      return res.json();
+    },
+  });
+  const recentEvents: { type: string; label: string; blockNumber: number; txHash: string; detail: string }[] =
+    indexerData?.events ?? [];
 
   const verifiedCount = assets.filter(a => a.isVerified).length;
   const activeListingsCount = listings.filter(l => l.status === 0 || l.status === 1 || l.status === 2).length;
@@ -94,7 +106,8 @@ export default function HomePage() {
                       </div>
                       {specimenAsset.latestListing && (
                         <div className="text-sm font-bold text-primary tabular-nums">
-                          {formatEther(specimenAsset.latestListing.price)} ETH
+                          {formatEther(specimenAsset.latestListing.price)}{" "}
+                          {getCurrencySymbol(specimenAsset.latestListing.paymentToken)}
                           {specimenAsset.latestListing.mode === 1 ? " / ngày" : ""}
                         </div>
                       )}
@@ -277,6 +290,31 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* Live Indexed Protocol Activity */}
+      {recentEvents.length > 0 && (
+        <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-12">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="font-display text-xl font-bold m-0">Nhật ký sự kiện Onchain gần nhất</h2>
+              <p className="text-xs text-base-content/65 m-0 mt-0.5">
+                Đồng bộ tự động từ Blockchain Indexer (Block #{indexerData?.blockNumber ?? 0})
+              </p>
+            </div>
+          </div>
+          <div className="registry-panel divide-y divide-base-300">
+            {recentEvents.map((ev, idx) => (
+              <div key={`${ev.txHash}-${idx}`} className="px-4 py-3 flex items-center justify-between gap-4 text-xs">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="badge badge-sm bg-base-200 border-base-300 font-semibold shrink-0">{ev.label}</span>
+                  <span className="font-medium truncate">{ev.detail}</span>
+                </div>
+                <span className="font-mono text-base-content/60 tabular-nums shrink-0">Block #{ev.blockNumber}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

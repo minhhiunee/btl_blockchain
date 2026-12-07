@@ -103,7 +103,18 @@ export const ESCROW_STATUS_LABELS: Record<number, { label: string; color: string
   4: { label: "Đang tranh chấp", color: "badge-error" },
   5: { label: "Đã hoàn tiền", color: "badge-ghost" },
   6: { label: "Đã hủy", color: "badge-ghost" },
+  7: { label: "Chờ kiểm tra trả đồ", color: "badge-info" },
 };
+
+export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+export function isZeroAddress(addr?: string | null): boolean {
+  return !addr || addr.toLowerCase() === ZERO_ADDRESS;
+}
+
+export function getCurrencySymbol(paymentToken?: string | null): "ETH" | "VUSDC" {
+  return isZeroAddress(paymentToken) ? "ETH" : "VUSDC";
+}
 
 export const ATTESTATION_TYPE_LABELS: Record<number, { label: string; badge: string }> = {
   0: { label: "Xác minh Quyền sở hữu", badge: "badge-success" },
@@ -183,9 +194,18 @@ export async function fetchAssetMetadata(uri: string): Promise<AssetMetadata> {
   }
 }
 
-export async function sha256Hex(file: File): Promise<`0x${string}`> {
+export async function sha256Hex(file: File, salt?: string): Promise<`0x${string}`> {
   const buf = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", buf);
+  let inputBytes: Uint8Array;
+  if (salt && salt.trim().length > 0) {
+    const saltBytes = new TextEncoder().encode(`::VERIASSET_SALT::${salt.trim()}`);
+    inputBytes = new Uint8Array(buf.byteLength + saltBytes.byteLength);
+    inputBytes.set(new Uint8Array(buf), 0);
+    inputBytes.set(saltBytes, buf.byteLength);
+  } else {
+    inputBytes = new Uint8Array(buf);
+  }
+  const digest = await crypto.subtle.digest("SHA-256", inputBytes);
   const bytes = new Uint8Array(digest);
   const hex = Array.from(bytes)
     .map(b => b.toString(16).padStart(2, "0"))

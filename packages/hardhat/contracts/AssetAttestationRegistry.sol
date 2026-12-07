@@ -21,15 +21,15 @@ contract AssetAttestationRegistry is AccessControl {
     struct Attestation {
         bytes32 uid;
         uint256 assetId;
-        AttestationType attType;
         address attester;
+        AttestationType attType;
+        uint8 rating;
+        uint64 timestamp;
+        bool revoked;
         address subject;
         bytes32 refUID;
         bytes32 dataHash;
         string summary;
-        uint8 rating;
-        uint64 timestamp;
-        bool revoked;
     }
 
     struct UserReputation {
@@ -71,6 +71,7 @@ contract AssetAttestationRegistry is AccessControl {
     );
     event AttestationRevoked(bytes32 indexed uid, address indexed revokedBy);
 
+    error ZeroAddress();
     error InvalidVerifierAddress();
     error EmptyOrgName();
     error UnauthorizedCategoryVerifier(address verifier, uint8 category);
@@ -81,6 +82,7 @@ contract AssetAttestationRegistry is AccessControl {
     error InvalidRating(uint8 rating);
 
     constructor(address assetNFTAddress) {
+        if (assetNFTAddress == address(0)) revert ZeroAddress();
         assetNFT = AssetPassportNFT(assetNFTAddress);
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
     }
@@ -127,6 +129,7 @@ contract AssetAttestationRegistry is AccessControl {
     }
 
     /// @notice Issue a verification or maintenance attestation for an asset.
+    ///         Uses beneficialOwnerOf so assets held in escrow still credit the real seller.
     function issueVerification(
         uint256 assetId,
         AttestationType attType,
@@ -143,7 +146,7 @@ contract AssetAttestationRegistry is AccessControl {
             revert UnauthorizedCategoryVerifier(msg.sender, category);
         }
 
-        address currentOwner = assetNFT.ownerOf(assetId);
+        address currentBeneficialOwner = assetNFT.beneficialOwnerOf(assetId);
         uid = keccak256(
             abi.encodePacked(assetId, uint8(attType), msg.sender, block.timestamp, _nonce++)
         );
@@ -151,15 +154,15 @@ contract AssetAttestationRegistry is AccessControl {
         attestations[uid] = Attestation({
             uid: uid,
             assetId: assetId,
-            attType: attType,
             attester: msg.sender,
-            subject: currentOwner,
-            refUID: bytes32(0),
-            dataHash: dataHash,
-            summary: summary,
+            attType: attType,
             rating: 0,
             timestamp: uint64(block.timestamp),
-            revoked: false
+            revoked: false,
+            subject: currentBeneficialOwner,
+            refUID: bytes32(0),
+            dataHash: dataHash,
+            summary: summary
         });
 
         _assetAttestationIds[assetId].push(uid);
@@ -172,7 +175,7 @@ contract AssetAttestationRegistry is AccessControl {
             activeVerificationCount[assetId]++;
         }
 
-        emit AttestationIssued(uid, assetId, attType, msg.sender, currentOwner, summary);
+        emit AttestationIssued(uid, assetId, attType, msg.sender, currentBeneficialOwner, summary);
     }
 
     /// @notice Revoke an existing attestation (attester or admin).
@@ -222,15 +225,15 @@ contract AssetAttestationRegistry is AccessControl {
         attestations[uid] = Attestation({
             uid: uid,
             assetId: assetId,
-            attType: AttestationType.TransactionReview,
             attester: reviewer,
+            attType: AttestationType.TransactionReview,
+            rating: rating,
+            timestamp: uint64(block.timestamp),
+            revoked: false,
             subject: seller,
             refUID: txRefUID,
             dataHash: bytes32(0),
-            summary: comment,
-            rating: rating,
-            timestamp: uint64(block.timestamp),
-            revoked: false
+            summary: comment
         });
 
         _assetAttestationIds[assetId].push(uid);
@@ -256,8 +259,26 @@ contract AssetAttestationRegistry is AccessControl {
         return result;
     }
 
+    /// @notice Returns true only if the asset holds an active, non-revoked verification
+    ///         whose dataHash still matches the asset's current documentHash on AssetPassportNFT.
     function isAssetVerified(uint256 assetId) external view returns (bool) {
-        return activeVerificationCount[assetId] > 0;
+        bytes32[] storage ids = _assetAttestationIds[assetId];
+        if (ids.length == 0 || activeVerificationCount[assetId] == 0) {
+            return false;
+        }
+        bytes32 currentDocHash = assetNFT.getAssetInfo(assetId).documentHash;
+        for (uint256 i = 0; i < ids.length; i++) {
+            Attestation storage att = attestations[ids[i]];
+            if (att.revoked) continue;
+            bool isVerifType = att.attType == AttestationType.OwnershipVerified ||
+                att.attType == AttestationType.AuthenticityVerified ||
+                att.attType == AttestationType.InspectionPassed;
+            if (!isVerifType) continue;
+            if (att.dataHash == bytes32(0) || att.dataHash == currentDocHash) {
+                return true;
+            }
+        }
+        return false;
     }
 
     function getUserReputation(address user) external view returns (UserReputation memory) {

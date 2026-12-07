@@ -20,6 +20,7 @@ export default function CreateAssetPage() {
 
   const { data: nftContract } = useDeployedContractInfo("AssetPassportNFT");
   const { data: marketContract } = useDeployedContractInfo("AssetMarketplaceEscrow");
+  const { data: usdcContract } = useDeployedContractInfo("MockUSDC");
 
   const { writeContractAsync: writeNFT } = useScaffoldWriteContract("AssetPassportNFT");
   const { writeContractAsync: writeMarket } = useScaffoldWriteContract("AssetMarketplaceEscrow");
@@ -34,12 +35,14 @@ export default function CreateAssetPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string>("");
   const [docFile, setDocFile] = useState<File | null>(null);
+  const [docSalt, setDocSalt] = useState<string>("");
   const [docHashPreview, setDocHashPreview] = useState<string>(
     "0x0000000000000000000000000000000000000000000000000000000000000000",
   );
 
   const [listImmediately, setListImmediately] = useState(true);
   const [mode, setMode] = useState<0 | 1 | 2>(0);
+  const [currency, setCurrency] = useState<"ETH" | "VUSDC">("ETH");
   const [priceEth, setPriceEth] = useState("0.5");
   const [depositEth, setDepositEth] = useState("0.2");
   const [durationDays, setDurationDays] = useState("7");
@@ -72,8 +75,16 @@ export default function CreateAssetPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setDocFile(file);
-    const hash = await sha256Hex(file);
+    const hash = await sha256Hex(file, docSalt);
     setDocHashPreview(hash);
+  };
+
+  const handleSaltChange = async (newSalt: string) => {
+    setDocSalt(newSalt);
+    if (docFile) {
+      const hash = await sha256Hex(docFile, newSalt);
+      setDocHashPreview(hash);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -96,7 +107,7 @@ export default function CreateAssetPage() {
       setStepStatus("Đang tạo metadata...");
       const fd = new FormData();
       if (imageFile) fd.append("image", imageFile);
-      if (docFile) fd.append("document", docFile);
+      // F-07: Never send docFile to server; only client-computed SHA-256 hash goes onchain.
 
       fd.append(
         "metadata",
@@ -110,10 +121,11 @@ export default function CreateAssetPage() {
       );
 
       const uploadRes = await fetch("/api/upload", { method: "POST", body: fd });
-      if (!uploadRes.ok) throw new Error("Tải tệp thất bại");
-      const { tokenURI, documentHash } = await uploadRes.json();
+      const uploadJson = await uploadRes.json();
+      if (!uploadRes.ok) throw new Error(uploadJson?.error || "Tải tệp thất bại");
+      const { tokenURI } = uploadJson;
 
-      const finalDocHash = (docFile ? documentHash : docHashPreview) as `0x${string}`;
+      const finalDocHash = docHashPreview as `0x${string}`;
       const royaltyBps = BigInt(Math.min(1000, Math.max(0, Math.round(Number(royaltyPercent || 0) * 100))));
 
       setStepStatus("Bước 1/3: Đang mint Hộ chiếu NFT...");
@@ -165,10 +177,17 @@ export default function CreateAssetPage() {
 
         let listHash: `0x${string}` | undefined;
         if (mode === 0) {
-          listHash = await writeMarket({
-            functionName: "listAssetForSale",
-            args: [mintedTokenId, priceWei, BigInt(daysNum * 86400)],
-          });
+          if (currency === "VUSDC" && usdcContract) {
+            listHash = await writeMarket({
+              functionName: "listAssetForSaleWithToken",
+              args: [mintedTokenId, usdcContract.address, priceWei, BigInt(daysNum * 86400)],
+            });
+          } else {
+            listHash = await writeMarket({
+              functionName: "listAssetForSale",
+              args: [mintedTokenId, priceWei, BigInt(daysNum * 86400)],
+            });
+          }
         } else if (mode === 1) {
           const depositWei = parseEther(depositEth || "0");
           listHash = await writeMarket({
@@ -308,24 +327,31 @@ export default function CreateAssetPage() {
                 </label>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                   className="file-input file-input-bordered file-input-sm w-full"
                   onChange={handleImageChange}
                 />
                 <p className="text-[11px] text-base-content/60 m-0">
-                  Mặc định dùng ảnh minh họa theo danh mục nếu bỏ trống.
+                  Chỉ nhận PNG, JPEG hoặc WebP tối đa 5 MB (tự kiểm tra magic bytes).
                 </p>
               </div>
 
               <div className="p-4 rounded-lg border border-dashed border-base-300 bg-base-200/50 space-y-2">
                 <label className="flex items-center gap-2 text-xs font-semibold">
                   <DocumentTextIcon className="h-4 w-4 text-accent" />
-                  <span>Hồ sơ pháp lý (băm SHA-256)</span>
+                  <span>Hồ sơ pháp lý (băm SHA-256 cục bộ)</span>
                 </label>
                 <input
                   type="file"
                   className="file-input file-input-bordered file-input-sm w-full"
                   onChange={handleDocChange}
+                />
+                <input
+                  type="text"
+                  placeholder="Mã muối bảo mật (Salt tùy chọn chống dò hash)"
+                  className="input input-bordered input-xs w-full"
+                  value={docSalt}
+                  onChange={e => handleSaltChange(e.target.value)}
                 />
                 <div className="text-[11px] font-mono break-all bg-base-100 p-2 rounded border border-base-300 text-base-content/75">
                   {docHashPreview}
@@ -379,7 +405,10 @@ export default function CreateAssetPage() {
                   <button
                     type="button"
                     disabled={!selectedCatConfig.supportsRent}
-                    onClick={() => setMode(1)}
+                    onClick={() => {
+                      setMode(1);
+                      setCurrency("ETH");
+                    }}
                     className={`p-3 rounded-lg border text-left transition-colors ${
                       !selectedCatConfig.supportsRent ? "opacity-40 cursor-not-allowed" : ""
                     } ${mode === 1 ? "border-accent bg-accent/10" : "border-base-300"}`}
@@ -391,7 +420,10 @@ export default function CreateAssetPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setMode(2)}
+                    onClick={() => {
+                      setMode(2);
+                      setCurrency("ETH");
+                    }}
                     className={`p-3 rounded-lg border text-left transition-colors ${
                       mode === 2 ? "border-warning bg-warning/10" : "border-base-300"
                     }`}
@@ -401,11 +433,35 @@ export default function CreateAssetPage() {
                   </button>
                 </div>
 
+                {mode === 0 && usdcContract && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-base-content/70">Đơn vị thanh toán:</span>
+                    <button
+                      type="button"
+                      onClick={() => setCurrency("ETH")}
+                      className={`btn btn-xs ${currency === "ETH" ? "btn-primary" : "btn-ghost"}`}
+                    >
+                      ETH (Native)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCurrency("VUSDC")}
+                      className={`btn btn-xs ${currency === "VUSDC" ? "btn-accent text-white" : "btn-ghost"}`}
+                    >
+                      VUSDC (Stablecoin)
+                    </button>
+                  </div>
+                )}
+
                 <div className="grid sm:grid-cols-3 gap-4">
                   <div className="form-control">
                     <label className="label py-1">
                       <span className="label-text text-xs font-semibold">
-                        {mode === 1 ? "Giá thuê / ngày (ETH)" : mode === 2 ? "Giá khởi điểm (ETH)" : "Giá bán (ETH)"}
+                        {mode === 1
+                          ? "Giá thuê / ngày (ETH)"
+                          : mode === 2
+                            ? "Giá khởi điểm (ETH)"
+                            : `Giá bán (${currency})`}
                       </span>
                     </label>
                     <input
@@ -537,7 +593,9 @@ export default function CreateAssetPage() {
                 {listImmediately ? (mode === 1 ? "Giá thuê / ngày" : "Giá niêm yết") : "Chưa niêm yết"}
               </span>
               {listImmediately && (
-                <span className="font-display text-lg font-bold text-primary tabular-nums">{priceEth || "0"} ETH</span>
+                <span className="font-display text-lg font-bold text-primary tabular-nums">
+                  {priceEth || "0"} {mode === 0 ? currency : "ETH"}
+                </span>
               )}
             </div>
           </div>

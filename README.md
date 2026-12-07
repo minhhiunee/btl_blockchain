@@ -9,24 +9,27 @@
 ### Smart Contracts (`packages/hardhat/contracts`) — Solidity `0.8.17`
 1. **`AssetPassportNFT.sol`** (`ERC-721` + `ERC-4907` + `ERC-2981` + `AccessControl` + `Pausable`):
    - Cấp Hộ chiếu NFT đa danh mục (`RealEstate`, `Vehicle`, `Electronics`, `Luxury`, `Digital`, `Other`).
-   - Lưu mã băm **SHA-256** hồ sơ pháp lý (`verifyDocumentHash` — Proof of Existence) giúp kiểm chứng tính toàn vẹn mà không làm lộ giấy tờ gốc.
-   - Hỗ trợ **ERC-4907 (Rentable NFT)** tách biệt quyền sở hữu (`owner`) và quyền sử dụng có thời hạn (`userOf` tự động hết hạn theo `block.timestamp`).
+   - Lưu mã băm **Salted SHA-256** hồ sơ pháp lý (`verifyDocumentHash` — Proof of Existence) giúp kiểm chứng tính toàn vẹn mà không tải file gốc lên server.
+   - Hỗ trợ **ERC-4907 (Rentable NFT)** tách biệt quyền sở hữu (`beneficialOwnerOf`) và quyền sử dụng có thời hạn (`userOf`), đồng thời hỗ trợ phân trang `getAssetsPaginated`.
    - Hỗ trợ **ERC-2981** tự động chia tiền bản quyền cho người tạo gốc khi bán lại trên thị trường thứ cấp.
 2. **`AssetAttestationRegistry.sol`**:
-   - Hệ thống chứng nhận nguồn gốc (Attestation) phân quyền theo từng danh mục (`Văn phòng Đăng ký Đất đai`, `Trung tâm Đăng kiểm`, `Trung tâm Giám định Chính hãng`).
+   - Hệ thống chứng nhận nguồn gốc (Attestation) phân quyền theo từng danh mục và gắn chặt với `documentHash` hiện hành của tài sản (`isAssetVerified`).
    - Chỉ cho phép người mua đã hoàn tất giao dịch ký quỹ gửi đánh giá thật (`recordReview`), chống review ảo.
 3. **`ReputationSBT.sol`** (`ERC-5192 Soulbound Token`):
-   - Huy hiệu uy tín không thể chuyển nhượng (`TrustedSeller`, `VerifiedParticipant`, `TopArbitrator`), tự động cấp khi hoàn tất giao dịch hợp lệ.
-4. **`DisputeResolution.sol`** (`Commit–Reveal Voting`):
-   - Tòa trọng tài phi tập trung: trọng tài gửi phiếu mã hóa `keccak256(buyerShareBps, salt, arbiter)` ở pha Commit, sau đó mở phiếu ở pha Reveal để phân chia tiền ký quỹ công tâm.
-5. **`AssetMarketplaceEscrow.sol`** (`ReentrancyGuard` + `Pausable` + `Pull-Payment`):
-   - Hỗ trợ 3 hình thức giao dịch: **Bán qua Ký quỹ (Sale Escrow)**, **Cho thuê (ERC-4907 + Deposit)**, và **Đấu giá (English Auction)**.
-   - Áp dụng mẫu **Pull-Payment (`pendingWithdrawals` + `withdraw()`)** chống tấn công Reentrancy và lỗi gửi ETH.
+   - Huy hiệu uy tín không thể chuyển nhượng (`TrustedSeller`, `VerifiedParticipant`, `TopArbitrator`), khóa cả `approve` và `setApprovalForAll`, chỉ cấp cho giao dịch đạt ngưỡng giá trị tối thiểu (`0.05 ETH`) để chống wash-trading.
+4. **`DisputeResolution.sol`** (`Staked Commit–Reveal Voting` + `Median Ruling`):
+   - Trọng tài phải đặt cọc ETH (`stakeAsArbiter`, tối thiểu `0.05 ETH`), bị cắt cọc (`0.01 ETH` slash) nếu bỏ phiếu sai lệch quá ngưỡng hoặc bỏ phiếu quá hạn; chặn xung đột lợi ích (`PartyCannotArbitrate`).
+   - Tính phán quyết bằng **Trung vị (Median)** chống thao túng ngoại lai, có cơ chế `resolveExpiredDispute` thoát deadlock nếu thiếu trọng tài, và tự động cấp huy hiệu `TopArbitrator`.
+5. **`AssetMarketplaceEscrow.sol`** (`ReentrancyGuard` + `Pausable` + `Pull-Payment` + `Pull-NFT`):
+   - Hỗ trợ 3 hình thức giao dịch: **Bán qua Ký quỹ ETH/VUSDC**, **Cho thuê (ERC-4907 + 2 bước trả đồ & cửa sổ kiểm tra 24h)**, và **Đấu giá English Auction (bước giá tối thiểu 5%, chống anti-sniping 10 phút)**.
+   - Áp dụng **Pull-Payment (`withdraw` / `withdrawToken`)**, **Pull-NFT (`claimNFT`)**, hoàn tiền khi người bán quá hạn (`claimRefundAfterTimeout`), và chia phí giao thức (`0.5%`) + bản quyền ERC-2981 nhất quán kể cả khi xử lý tranh chấp.
+6. **`MockUSDC.sol`** (`ERC-20`): Token thanh toán ổn định mô phỏng (`VUSDC`) có `faucetMint` phục vụ thử nghiệm thanh toán stablecoin trong Smart Escrow.
 
-### Frontend (`packages/nextjs`)
+### Frontend & Backend APIs (`packages/nextjs`)
 - **Next.js 14 (App Router)**, **React 18**, **TypeScript**, **Tailwind CSS + DaisyUI**.
 - **Wagmi v2**, **Viem v2**, **RainbowKit v2**.
-- **Lưu trữ linh hoạt (`/api/upload`)**: tự động upload lên **IPFS (Pinata)** nếu có `PINATA_JWT`, hoặc lưu cục bộ tại `public/uploads/` khi chạy demo local mà không cần API key bên ngoài.
+- **Upload ảnh an toàn (`/api/upload`)**: kiểm tra Magic Bytes (`PNG/JPEG/WebP`), chặn tuyệt đối `SVG/HTML` chống Stored XSS, giới hạn 5 MB (tự động lên **IPFS Pinata** nếu có `PINATA_JWT` hoặc lưu local `public/uploads/`). Tài liệu pháp lý không bao giờ upload lên server.
+- **Event Indexer (`/api/indexer`)**: tổng hợp nhật ký sự kiện on-chain theo thời gian thực (`AssetMinted`, `AssetListed`, `EscrowCompleted`, `AttestationIssued`).
 
 ---
 
@@ -61,7 +64,7 @@
    ```bash
    yarn deploy
    ```
-   > Lệnh này tự động deploy 5 hợp đồng, phân quyền Verifier/Arbiter cho các ví thử nghiệm (`#0`, `#1`, `#2`), seed sẵn 4 tài sản đa danh mục (Cho thuê ERC-4907, Bán ký quỹ, Đấu giá, Chờ thẩm định) và sinh ABI cho Frontend.
+   > Lệnh này tự động deploy 6 hợp đồng (`MockUSDC` + 5 core contracts), phân quyền Verifier, nạp cọc Trọng tài `0.1 ETH` cho các ví thử nghiệm (`#0`, `#1`, `#2`), phát sẵn `5,000 VUSDC` cho các ví người dùng, seed 4 tài sản đa danh mục (Cho thuê ERC-4907, Bán ETH, Đấu giá, Bán VUSDC) và sinh ABI cho Frontend.
 
 4. **Terminal 3 — Khởi chạy giao diện Web (Next.js):**
    ```bash
@@ -69,10 +72,13 @@
    ```
    Truy cập: **http://localhost:3000**
 
-### Kiểm thử Smart Contracts
+### Kiểm thử, Bảo mật & Triển khai Testnet (Base Sepolia)
 ```bash
+yarn security:check
 yarn test
 yarn workspace @se-2/hardhat hardhat coverage --network hardhat
+yarn deploy:base-sepolia
+yarn verify:base-sepolia
 ```
 
 ---
