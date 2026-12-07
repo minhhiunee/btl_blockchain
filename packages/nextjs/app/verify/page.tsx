@@ -3,12 +3,14 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { encodePacked, formatEther, keccak256 } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { CheckBadgeIcon, LockClosedIcon, ScaleIcon, ShieldCheckIcon } from "@heroicons/react/24/outline";
 import { Address } from "~~/components/scaffold-eth";
 import { useDeployedContractInfo, useScaffoldReadContract, useScaffoldWriteContract } from "~~/hooks/scaffold-eth";
 import { useTargetNetwork } from "~~/hooks/scaffold-eth/useTargetNetwork";
+import { useChainTime } from "~~/hooks/useChainTime";
 import { useVeriAssetData } from "~~/hooks/useVeriAssetData";
 import { notification } from "~~/utils/scaffold-eth";
 import { ASSET_CATEGORIES } from "~~/utils/veriasset";
@@ -57,6 +59,7 @@ function VerifyAndCourtContent() {
   const initialTab = searchParams.get("tab") === "court" ? "court" : "verifier";
 
   const { address } = useAccount();
+  const chainTime = useChainTime();
   const { targetNetwork } = useTargetNetwork();
   const publicClient = usePublicClient({ chainId: targetNetwork.id });
 
@@ -114,6 +117,14 @@ function VerifyAndCourtContent() {
   const [voteSharePct, setVoteSharePct] = useState<Record<number, number>>({});
   const [revealInputs, setRevealInputs] = useState<Record<number, { pct: number; salt: string }>>({});
 
+  useEffect(() => {
+    setRevealInputs({});
+    setVoteSharePct({});
+  }, [address, targetNetwork.id, disputeContract?.address]);
+
+  const voteStorageKey = (disputeId: number) =>
+    `veriasset_vote_${targetNetwork.id}_${disputeContract?.address.toLowerCase()}_${disputeId}_${address?.toLowerCase()}`;
+
   const checkRoles = useCallback(async () => {
     if (!publicClient || !disputeContract || !address) {
       setIsArbiter(false);
@@ -149,6 +160,42 @@ function VerifyAndCourtContent() {
     finalBuyerShareBps: Number(d.finalBuyerShareBps),
   }));
 
+  const { data: eligibleCounts = {} } = useQuery({
+    queryKey: [
+      "eligible-arbiters",
+      targetNetwork.id,
+      disputeContract?.address,
+      String(activeArbiters),
+      disputes.map(d => String(d.disputeId)).join(","),
+    ],
+    enabled: Boolean(publicClient && disputeContract),
+    refetchInterval: 4000,
+    queryFn: async () => {
+      if (!publicClient || !disputeContract) return {} as Record<number, number>;
+      const role = await publicClient.readContract({
+        address: disputeContract.address,
+        abi: disputeContract.abi,
+        functionName: "ARBITER_ROLE",
+      });
+      const result: Record<number, number> = {};
+      for (const d of disputes) {
+        const parties = [...new Set([d.buyer.toLowerCase(), d.seller.toLowerCase()])];
+        const roles = await Promise.all(
+          parties.map(party =>
+            publicClient.readContract({
+              address: disputeContract.address,
+              abi: disputeContract.abi,
+              functionName: "hasRole",
+              args: [role, party as `0x${string}`],
+            }),
+          ),
+        );
+        result[Number(d.disputeId)] = Math.max(0, Number(activeArbiters || 0) - roles.filter(Boolean).length);
+      }
+      return result;
+    },
+  });
+
   const handleIssueVerification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAssetId || !attSummary.trim() || !publicClient) return;
@@ -175,6 +222,17 @@ function VerifyAndCourtContent() {
 
   const handleCommitVote = async (disputeId: number) => {
     if (!address || !publicClient) return;
+    if (!disputeContract) return;
+    const existingVote = await publicClient.readContract({
+      address: disputeContract.address,
+      abi: disputeContract.abi,
+      functionName: "getArbiterVote",
+      args: [BigInt(disputeId), address],
+    });
+    if (existingVote && typeof existingVote === "object" && "committed" in existingVote && existingVote.committed) {
+      notification.error("Ví này đã Commit; giữ nguyên phiếu và salt để Reveal");
+      return;
+    }
     const pct = voteSharePct[disputeId] ?? 50;
     const bps = Math.round(pct * 100);
     const randomBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -186,12 +244,13 @@ function VerifyAndCourtContent() {
 
     setBusy(true);
     try {
+      localStorage.setItem(voteStorageKey(disputeId), JSON.stringify({ pct, salt }));
       const tx = await writeDispute({
         functionName: "commitVote",
         args: [BigInt(disputeId), commitHash],
       });
       if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
-      localStorage.setItem(`veriasset_vote_${disputeId}_${address.toLowerCase()}`, JSON.stringify({ pct, salt }));
+      localStorage.setItem(voteStorageKey(disputeId), JSON.stringify({ pct, salt }));
       setRevealInputs(prev => ({ ...prev, [disputeId]: { pct, salt } }));
       notification.success("Đã gửi phiếu kín (Commit)");
       await refetchDisputes();
@@ -206,10 +265,57 @@ function VerifyAndCourtContent() {
     if (!address) return null;
     if (revealInputs[disputeId]) return revealInputs[disputeId];
     try {
-      const raw = localStorage.getItem(`veriasset_vote_${disputeId}_${address.toLowerCase()}`);
+      const raw = localStorage.getItem(voteStorageKey(disputeId));
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
+    }
+  };
+
+  const exportVote = (disputeId: number) => {
+    const vote = loadSavedVote(disputeId);
+    if (!vote?.salt || !address || !disputeContract) return;
+    const backup = { chainId: targetNetwork.id, contract: disputeContract.address, address, disputeId, ...vote };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `veriasset-vote-${disputeId}-${address}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importVote = async (disputeId: number, file?: File) => {
+    if (!file || !address || !disputeContract || !publicClient) return;
+    try {
+      const vote = JSON.parse(await file.text());
+      if (
+        vote.chainId !== targetNetwork.id ||
+        vote.contract?.toLowerCase() !== disputeContract.address.toLowerCase() ||
+        vote.address?.toLowerCase() !== address.toLowerCase() ||
+        vote.disputeId !== disputeId ||
+        !Number.isInteger(vote.pct) ||
+        vote.pct < 0 ||
+        vote.pct > 100 ||
+        !/^0x[0-9a-fA-F]{64}$/.test(vote.salt)
+      ) {
+        throw new Error("Bản sao phiếu không đúng mạng, ví, hồ sơ hoặc định dạng");
+      }
+      const onchain = await publicClient.readContract({
+        address: disputeContract.address,
+        abi: disputeContract.abi,
+        functionName: "getArbiterVote",
+        args: [BigInt(disputeId), address],
+      });
+      const hash = keccak256(encodePacked(["uint16", "bytes32", "address"], [vote.pct * 100, vote.salt, address]));
+      if (!onchain || typeof onchain !== "object" || !("commitHash" in onchain) || onchain.commitHash !== hash) {
+        throw new Error("Phiếu không khớp Commit trên blockchain");
+      }
+      const restored = { pct: vote.pct, salt: vote.salt };
+      localStorage.setItem(voteStorageKey(disputeId), JSON.stringify(restored));
+      setRevealInputs(prev => ({ ...prev, [disputeId]: restored }));
+      notification.success("Đã khôi phục phiếu đúng với Commit onchain");
+    } catch (error: any) {
+      notification.error(error.message || "Không thể khôi phục phiếu");
     }
   };
 
@@ -502,10 +608,12 @@ function VerifyAndCourtContent() {
                 const isPartyConflict =
                   address &&
                   (address.toLowerCase() === d.buyer.toLowerCase() || address.toLowerCase() === d.seller.toLowerCase());
-                const nowSec = Math.floor(Date.now() / 1000);
+                const nowSec = chainTime;
                 const canExpire =
                   (d.status === 0 && nowSec >= Number(d.commitDeadline) && Number(d.commitCount) === 0) ||
-                  (d.status === 1 && nowSec >= Number(d.revealDeadline) && Number(d.revealCount) === 0);
+                  (d.status === 1 &&
+                    nowSec >= Number(d.revealDeadline) &&
+                    Number(d.revealCount) < Number(minQuorum || 2));
                 return (
                   <div key={dId} className="registry-panel p-6 space-y-4">
                     <div className="flex items-center justify-between">
@@ -514,6 +622,30 @@ function VerifyAndCourtContent() {
                     </div>
 
                     <DisputePhaseBar status={d.status} />
+                    {isArbiter && d.status < 2 && (
+                      <div className="space-y-2 text-xs">
+                        <button
+                          className="btn btn-outline btn-xs"
+                          disabled={!saved?.salt}
+                          onClick={() => exportVote(dId)}
+                        >
+                          Tải bản sao phiếu bí mật
+                        </button>
+                        <label className="block">
+                          Khôi phục phiếu từ JSON
+                          <input
+                            type="file"
+                            accept="application/json,.json"
+                            className="file-input file-input-bordered file-input-xs w-full mt-1"
+                            onChange={e => {
+                              void importVote(dId, e.target.files?.[0]);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        <span>Giữ riêng file này đến khi Reveal.</span>
+                      </div>
+                    )}
 
                     <div className="p-3.5 rounded-lg bg-base-200 border border-base-300 space-y-2 text-xs">
                       <div className="flex justify-between">
@@ -562,108 +694,116 @@ function VerifyAndCourtContent() {
                         />
                         <div className="flex gap-2">
                           <button
-                            disabled={busy}
+                            disabled={busy || !chainTime || nowSec >= Number(d.commitDeadline)}
                             onClick={() => handleCommitVote(dId)}
                             className="btn btn-primary btn-sm flex-1"
                           >
                             Gửi phiếu kín (Commit)
                           </button>
-                          {Number(d.commitCount) >= Number(minQuorum || 2) && (
-                            <button
-                              disabled={busy}
-                              onClick={async () => {
-                                if (!publicClient) return;
-                                setBusy(true);
-                                try {
-                                  const tx = await writeDispute({
-                                    functionName: "advanceToReveal",
-                                    args: [BigInt(dId)],
-                                  });
-                                  if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
-                                  notification.success("Đã chuyển sang giai đoạn Mở phiếu");
-                                  await refetchDisputes();
-                                } catch (err: any) {
-                                  notification.error(err?.shortMessage || "Chưa thể chuyển giai đoạn");
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                              className="btn btn-outline border-base-300 btn-sm"
-                            >
-                              Chuyển sang Mở phiếu
-                            </button>
-                          )}
+                          {Number(d.commitCount) > 0 &&
+                            (nowSec >= Number(d.commitDeadline) ||
+                              (eligibleCounts[dId] !== undefined &&
+                                eligibleCounts[dId] >= Number(minQuorum || 2) &&
+                                Number(d.commitCount) >= eligibleCounts[dId])) && (
+                              <button
+                                disabled={busy}
+                                onClick={async () => {
+                                  if (!publicClient) return;
+                                  setBusy(true);
+                                  try {
+                                    const tx = await writeDispute({
+                                      functionName: "advanceToReveal",
+                                      args: [BigInt(dId)],
+                                    });
+                                    if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
+                                    notification.success("Đã chuyển sang giai đoạn Mở phiếu");
+                                    await refetchDisputes();
+                                  } catch (err: any) {
+                                    notification.error(err?.shortMessage || "Chưa thể chuyển giai đoạn");
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                                className="btn btn-outline border-base-300 btn-sm"
+                              >
+                                Chuyển sang Mở phiếu
+                              </button>
+                            )}
                         </div>
                       </div>
                     )}
 
                     {d.status === 1 && isArbiter && (
                       <div className="space-y-3 pt-3 border-t border-base-300">
-                        {saved ? (
+                        {saved && (
                           <div className="text-xs bg-info/10 p-2.5 rounded-lg">
                             Phiếu đã lưu cục bộ: Hoàn người mua <strong>{saved.pct}%</strong>
                           </div>
-                        ) : (
-                          <div className="grid grid-cols-2 gap-2">
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              placeholder="% hoàn người mua"
-                              className="input input-bordered input-xs"
-                              onChange={e =>
-                                setRevealInputs(prev => ({
-                                  ...prev,
-                                  [dId]: { pct: Number(e.target.value), salt: prev[dId]?.salt || "" },
-                                }))
-                              }
-                            />
-                            <input
-                              type="text"
-                              placeholder="Salt hex (0x...)"
-                              className="input input-bordered input-xs"
-                              onChange={e =>
-                                setRevealInputs(prev => ({
-                                  ...prev,
-                                  [dId]: { pct: prev[dId]?.pct || 0, salt: e.target.value },
-                                }))
-                              }
-                            />
-                          </div>
                         )}
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={saved?.pct ?? ""}
+                            placeholder="% hoàn người mua"
+                            className="input input-bordered input-xs"
+                            onChange={e =>
+                              setRevealInputs(prev => ({
+                                ...prev,
+                                [dId]: { pct: Number(e.target.value), salt: prev[dId]?.salt ?? saved?.salt ?? "" },
+                              }))
+                            }
+                          />
+                          <input
+                            type="text"
+                            value={saved?.salt ?? ""}
+                            placeholder="Salt hex (0x...)"
+                            className="input input-bordered input-xs"
+                            onChange={e =>
+                              setRevealInputs(prev => ({
+                                ...prev,
+                                [dId]: { pct: prev[dId]?.pct ?? saved?.pct ?? 0, salt: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
                         <div className="flex gap-2">
                           <button
-                            disabled={busy}
+                            disabled={busy || !chainTime || nowSec >= Number(d.revealDeadline)}
                             onClick={() => handleRevealVote(dId)}
                             className="btn btn-info text-white btn-sm flex-1"
                           >
                             Mở phiếu (Reveal)
                           </button>
-                          {Number(d.revealCount) >= Number(minQuorum || 2) && (
-                            <button
-                              disabled={busy}
-                              onClick={async () => {
-                                if (!publicClient) return;
-                                setBusy(true);
-                                try {
-                                  const tx = await writeDispute({
-                                    functionName: "finalizeDispute",
-                                    args: [BigInt(dId)],
-                                  });
-                                  if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
-                                  notification.success("Đã chốt phán quyết & phân bổ tiền ký quỹ");
-                                  await Promise.all([refetchDisputes(), refetchAll()]);
-                                } catch (err: any) {
-                                  notification.error(err?.shortMessage || "Chưa thể chốt phán quyết");
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                              className="btn btn-accent text-white btn-sm"
-                            >
-                              Chốt phán quyết
-                            </button>
-                          )}
+                          {Number(d.revealCount) >= Number(minQuorum || 2) &&
+                            (nowSec >= Number(d.revealDeadline) ||
+                              (Number(d.revealCount) === Number(d.commitCount) &&
+                                Number(d.revealCount) >= Number(minQuorum || 2))) && (
+                              <button
+                                disabled={busy}
+                                onClick={async () => {
+                                  if (!publicClient) return;
+                                  setBusy(true);
+                                  try {
+                                    const tx = await writeDispute({
+                                      functionName: "finalizeDispute",
+                                      args: [BigInt(dId)],
+                                    });
+                                    if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
+                                    notification.success("Đã chốt phán quyết & phân bổ tiền ký quỹ");
+                                    await Promise.all([refetchDisputes(), refetchAll()]);
+                                  } catch (err: any) {
+                                    notification.error(err?.shortMessage || "Chưa thể chốt phán quyết");
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                                className="btn btn-accent text-white btn-sm"
+                              >
+                                Chốt phán quyết
+                              </button>
+                            )}
                         </div>
                       </div>
                     )}

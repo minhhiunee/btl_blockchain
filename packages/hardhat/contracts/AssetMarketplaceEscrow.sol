@@ -28,6 +28,7 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
     uint16 public constant AUCTION_MIN_INCREMENT_BPS = 500; // 5%
     uint16 public constant MAX_PROTOCOL_FEE_BPS = 500; // 5%
     uint256 public constant MIN_SBT_DEAL_VALUE = 0.05 ether;
+    mapping(address => uint256) public minimumBadgeValue;
 
     enum ListingMode {
         Sale,
@@ -130,6 +131,7 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
     error AuctionEnded();
     error AuctionStillRunning();
     error DeadlineNotReached();
+    error DeliveryDeadlinePassed();
     error RentalStillActive();
     error InvalidRentDays(uint32 numDays, uint32 maxDays);
     error AlreadyReviewed();
@@ -156,8 +158,14 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
         attestationRegistry = AssetAttestationRegistry(_attestationRegistry);
         reputationSBT = ReputationSBT(_reputationSBT);
         disputeResolution = DisputeResolution(_disputeResolution);
+        minimumBadgeValue[address(0)] = MIN_SBT_DEAL_VALUE;
         feeRecipient = msg.sender;
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+    }
+
+    /// @notice Thresholds use each currency's raw units; zero disables badges for that currency.
+    function setMinimumBadgeValue(address token, uint256 amount) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        minimumBadgeValue[token] = amount;
     }
 
     function setProtocolFee(address _feeRecipient, uint16 _feeBps) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -275,6 +283,8 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
         if (msg.sender != l.seller) revert NotSeller(msg.sender);
         if (l.status != EscrowStatus.Funded) revert InvalidStatus(l.status);
 
+        if (block.timestamp >= l.deadline) revert DeliveryDeadlinePassed();
+
         l.status = EscrowStatus.Delivered;
         l.deadline = uint64(block.timestamp) + INSPECTION_WINDOW;
 
@@ -323,7 +333,7 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
 
         _settlePayoutWithRoyalty(l.tokenId, l.seller, l.paymentToken, payout);
         _deliverNFT(l.tokenId, l.buyer);
-        _onDealCompleted(l.seller, l.buyer, payout);
+        _onDealCompleted(l.seller, l.buyer, l.paymentToken, payout);
 
         emit EscrowCompleted(listingId, l.seller, l.buyer, payout);
     }
@@ -456,7 +466,7 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
         }
 
         _deliverNFT(l.tokenId, l.seller);
-        _onDealCompleted(l.seller, l.buyer, rentalFee);
+        _onDealCompleted(l.seller, l.buyer, address(0), rentalFee);
 
         emit RentalCompleted(listingId, l.buyer, rentalFee, deposit);
     }
@@ -624,7 +634,7 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
                     _settlePayoutWithRoyalty(l.tokenId, l.seller, l.paymentToken, sellerPayout);
                 }
                 _deliverNFT(l.tokenId, l.buyer);
-                _onDealCompleted(l.seller, l.buyer, sellerPayout);
+                _onDealCompleted(l.seller, l.buyer, l.paymentToken, sellerPayout);
             }
         }
 
@@ -704,10 +714,11 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
         }
     }
 
-    function _onDealCompleted(address seller, address buyer, uint256 dealValue) internal {
+    function _onDealCompleted(address seller, address buyer, address token, uint256 dealValue) internal {
         attestationRegistry.recordCompletedDeal(seller, buyer);
 
-        if (dealValue < MIN_SBT_DEAL_VALUE) {
+        uint256 threshold = minimumBadgeValue[token];
+        if (threshold == 0 || dealValue < threshold) {
             return;
         }
 

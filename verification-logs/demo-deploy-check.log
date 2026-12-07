@@ -1,0 +1,13 @@
+
+WARNING: You are currently using Node.js v26.11.1, which is not supported by Hardhat. This can lead to unexpected behavior. See https://hardhat.org/nodejs-versions
+
+Nothing to compile
+No need to generate any newer typings.
+deploying "MockUSDC" (tx: 0x4698de5568705d4af6fabc08d67a6e638312783d499fd3b624b10f8e4b261304)...: deployed at 0x5FbDB2315678afecb367f032d93F642f64180aa3 with 695623 gas
+deploying "AssetPassportNFT" (tx: 0xee2b90ca31618ff25fbc1d1685c12b5515cd130ad01d257cf6c72b9a7d195adc)...: deployed at 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 with 2851272 gas
+deploying "AssetAttestationRegistry" (tx: 0xeb6adc1193a219d9482bef68aa6a92d9ca98f285cc685865696b6012ab837937)...: deployed at 0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0 with 2593896 gas
+deploying "ReputationSBT" (tx: 0x47ae323071f3ba5102a07b000ffe21b5b9d71640cf27d80470a20abf0c9229a7)...: deployed at 0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9 with 1995200 gas
+deploying "DisputeResolution" (tx: 0x3ee4c22654d3165092d63ac4087f09470fbaabbe910d3b3aa3e13f5edbf2362c)...: deployed at 0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9 with 3298065 gas
+deploying "AssetMarketplaceEscrow" (tx: 0x84a05cf7725762b898638f74bc8bcbe27f7216500151ccc482387538ca20f669)...: deployed at 0x5FC8d32690cc91D4c39d9d3abcBD16989F875707 with 5146370 gas
+✅ Seeded MockUSDC + 4 demo multi-category assets (Rent, ETH Sale, Auction, VUSDC Sale)
+📝 Updated TypeScript contract definition file on ../nextjs/contracts/deployedContracts.ts

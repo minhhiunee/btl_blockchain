@@ -1,0 +1,8 @@
+
+WARNING: You are currently using Node.js v26.11.1, which is not supported by Hardhat. This can lead to unexpected behavior. See https://hardhat.org/nodejs-versions
+
+CONFIRMED: zero-hash verification survives document change
+CONFIRMED: seller can mark delivered after delivery deadline
+CONFIRMED: commit accepted after commit deadline
+CONFIRMED: reveal accepted after reveal deadline
+CONFIRMED: finalizes with 1 revealed vote although minQuorum = 2 after deadline

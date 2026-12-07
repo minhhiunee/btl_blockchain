@@ -13,17 +13,11 @@
     "lint-staged": "eslint --config ./.eslintrc.json --ignore-path ./.eslintignore",
     "format": "prettier --write ./*.ts ./deploy/**/*.ts ./scripts/**/*.ts ./test/**/*.ts",
     "test": "REPORT_GAS=true hardhat test --network hardhat",
-    "security:check": "hardhat run scripts/securityAuditCheck.ts",
+    "security:check": "hardhat run scripts/securityAuditCheck.ts --network hardhat",
     "deploy:base-sepolia": "hardhat deploy --network baseSepolia",
     "verify:base-sepolia": "hardhat etherscan-verify --network baseSepolia",
     "verify": "hardhat etherscan-verify",
-    "hardhat-verify": "hardhat verify",
-    "deploy:base-sepolia": "hardhat deploy --network baseSepolia",
-    "verify:base-sepolia": "hardhat etherscan-verify --network baseSepolia",
-    "security:check": "hardhat run scripts/securityAuditCheck.ts",
-    "deploy:base-sepolia": "hardhat deploy --network baseSepolia",
-    "verify:base-sepolia": "hardhat etherscan-verify --network baseSepolia",
-    "security:check": "hardhat run scripts/securityAuditCheck.ts --network hardhat"
+    "hardhat-verify": "hardhat verify"
   },
   "devDependencies": {
     "@ethersproject/abi": "^5.7.0",

@@ -1,0 +1,64 @@
+   ▲ Next.js 14.0.4
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/12) ...
+(node:24372) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21460) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:2312) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21324) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:1936) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:19964) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:4760) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:12156) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21380) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:27624) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+   Generating static pages (3/12)
+
+   Generating static pages (6/12)
+
+   Generating static pages (9/12)
+
+ ✓ Generating static pages (12/12)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (app)                                                                  Size     First Load JS
+┌ ○ /                                                                        4.51 kB         409 kB
+├ ○ /_not-found                                                              875 B          84.2 kB
+├ ○ /account                                                                 4.45 kB         409 kB
+├ λ /api/indexer                                                             0 B                0 B
+├ λ /api/upload                                                              0 B                0 B
+├ λ /asset/[id]                                                              12.4 kB         412 kB
+├ ○ /blockexplorer                                                           1.41 kB         403 kB
+├ ● /blockexplorer/address/[address]                                         259 B           402 kB
+├   └ /blockexplorer/address/0x0000000000000000000000000000000000000000
+├ ● /blockexplorer/transaction/[txHash]                                      1.38 kB         401 kB
+├   └ /blockexplorer/transaction/0x0000000000000000000000000000000000000000
+├ ○ /create                                                                  9.09 kB         380 kB
+├ ○ /debug                                                                   6.74 kB         406 kB
+├ ○ /marketplace                                                             3.02 kB         386 kB
+└ ○ /verify                                                                  11 kB           410 kB
++ First Load JS shared by all                                                83.3 kB
+  ├ chunks/4938-b45f6ffafa0f645b.js                                          26.8 kB
+  ├ chunks/fd9d1056-f637b6b96fcfd43b.js                                      53.3 kB
+  ├ chunks/main-app-b58c494668b94b19.js                                      227 B
+  └ chunks/webpack-816aec3be5f2c659.js                                       3.03 kB
+
+
+○  (Static)   prerendered as static content
+●  (SSG)      prerendered as static HTML (uses getStaticProps)
+λ  (Dynamic)  server-rendered on demand using Node.js

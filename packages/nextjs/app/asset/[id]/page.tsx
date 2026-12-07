@@ -20,6 +20,7 @@ import {
 import { Address } from "~~/components/scaffold-eth";
 import { useDeployedContractInfo, useScaffoldWriteContract } from "~~/hooks/scaffold-eth";
 import { useTargetNetwork } from "~~/hooks/scaffold-eth/useTargetNetwork";
+import { useChainTime } from "~~/hooks/useChainTime";
 import { EnrichedAsset, useVeriAssetData } from "~~/hooks/useVeriAssetData";
 import { notification } from "~~/utils/scaffold-eth";
 import {
@@ -100,6 +101,7 @@ function EscrowStepper({ mode, status }: { mode: number; status: number }) {
 }
 
 export default function AssetDetailPage() {
+  const chainTime = useChainTime();
   const params = useParams();
   const tokenId = Number(params?.id || 0);
   const { address } = useAccount();
@@ -537,12 +539,14 @@ export default function AssetDetailPage() {
                     {listing.maxRentDays} ngày
                   </div>
                 )}
-                {listing.deadline > 0 && (listing.status <= 2 || listing.status === 7) && (
-                  <div className="text-xs text-base-content/75 flex items-center gap-1 pt-1">
-                    <ClockIcon className="h-3.5 w-3.5" />
-                    Thời hạn: {formatTimeRemaining(listing.deadline)}
-                  </div>
-                )}
+                {listing.deadline > 0 &&
+                  !(listing.mode === 0 && listing.status === 0) &&
+                  (listing.status <= 2 || listing.status === 7) && (
+                    <div className="text-xs text-base-content/75 flex items-center gap-1 pt-1">
+                      <ClockIcon className="h-3.5 w-3.5" />
+                      Thời hạn: {formatTimeRemaining(listing.deadline, chainTime)}
+                    </div>
+                  )}
               </div>
 
               {listing.mode === 0 && (
@@ -604,7 +608,7 @@ export default function AssetDetailPage() {
 
                   {listing.status === 1 && isSeller && (
                     <button
-                      disabled={busy}
+                      disabled={busy || !chainTime || chainTime >= listing.deadline}
                       onClick={() =>
                         runTx(
                           () =>
@@ -659,7 +663,7 @@ export default function AssetDetailPage() {
                     </button>
                   )}
 
-                  {listing.status === 1 && isBuyer && Date.now() / 1000 >= listing.deadline && (
+                  {listing.status === 1 && isBuyer && chainTime >= listing.deadline && (
                     <button
                       disabled={busy}
                       onClick={() =>
@@ -746,7 +750,7 @@ export default function AssetDetailPage() {
 
                   {listing.status === 1 && (isBuyer || isSeller) && (
                     <button
-                      disabled={busy}
+                      disabled={busy || (isSeller && (!chainTime || chainTime < listing.rentalExpires))}
                       onClick={() =>
                         runTx(
                           () =>
@@ -765,7 +769,7 @@ export default function AssetDetailPage() {
 
                   {listing.status === 7 && (isBuyer || isSeller) && (
                     <button
-                      disabled={busy}
+                      disabled={busy || (isBuyer && (!chainTime || chainTime < listing.deadline))}
                       onClick={() =>
                         runTx(
                           () =>
@@ -821,7 +825,7 @@ export default function AssetDetailPage() {
                       )}
 
                       <button
-                        disabled={busy}
+                        disabled={busy || !chainTime || chainTime < listing.deadline}
                         onClick={() =>
                           runTx(
                             () =>
@@ -841,7 +845,7 @@ export default function AssetDetailPage() {
 
                   {listing.status === 1 && isSeller && (
                     <button
-                      disabled={busy}
+                      disabled={busy || !chainTime || chainTime >= listing.deadline}
                       onClick={() =>
                         runTx(
                           () =>
@@ -874,6 +878,48 @@ export default function AssetDetailPage() {
                       className="btn btn-accent text-white w-full"
                     >
                       Xác nhận nhận hàng &amp; nhận NFT
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {listing.mode === 2 && (
+                <div className="space-y-2">
+                  {listing.status === 2 && isSeller && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        runTx(
+                          () =>
+                            writeMarket({
+                              functionName: "confirmReceipt",
+                              args: [BigInt(listing.listingId)],
+                            }),
+                          "Đã giải ngân sau thời hạn khiếu nại",
+                        )
+                      }
+                      className="btn btn-outline btn-accent w-full"
+                    >
+                      Giải ngân khi quá hạn xác nhận
+                    </button>
+                  )}
+
+                  {listing.status === 1 && isBuyer && chainTime >= listing.deadline && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        runTx(
+                          () =>
+                            writeMarket({
+                              functionName: "claimRefundAfterTimeout",
+                              args: [BigInt(listing.listingId)],
+                            }),
+                          "Đã hoàn tiền ký quỹ do người bán quá hạn bàn giao",
+                        )
+                      }
+                      className="btn btn-outline btn-error w-full"
+                    >
+                      Hoàn tiền do người bán quá hạn giao
                     </button>
                   )}
                 </div>

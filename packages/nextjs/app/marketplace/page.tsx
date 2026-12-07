@@ -12,7 +12,7 @@ function MarketplaceContent() {
   const searchParams = useSearchParams();
   const initialCat = searchParams.get("category");
 
-  const { assets, isLoading } = useVeriAssetData();
+  const { assets, isLoading, error, refetchAll } = useVeriAssetData();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<number | "all">(
     initialCat !== null ? Number(initialCat) : "all",
@@ -73,6 +73,14 @@ function MarketplaceContent() {
         </Link>
       </div>
 
+      {error && (
+        <div role="alert" className="alert alert-error">
+          <span>Không đọc được blockchain. Kiểm tra node local và chạy deploy trước khi tải lại.</span>
+          <button className="btn btn-sm" onClick={() => refetchAll()}>
+            Thử lại
+          </button>
+        </div>
+      )}
       {/* Filter Workbench */}
       <div className="registry-panel p-4 sm:p-5 space-y-4">
         <div className="grid md:grid-cols-12 gap-3 items-center">

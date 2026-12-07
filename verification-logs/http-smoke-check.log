@@ -1,0 +1,8 @@
+PASS HTTP 200 /
+PASS HTTP 200 /marketplace
+PASS HTTP 200 /create
+PASS HTTP 200 /verify
+PASS HTTP 200 /account
+PASS HTTP 200 /asset/1
+PASS indexer online; 12 events
+PASS invalid HTML disguised as image rejected (400)

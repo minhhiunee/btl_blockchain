@@ -15,7 +15,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest]
-        node: [lts/*]
+        node: [20]
 
     steps:
       - name: Checkout
@@ -30,8 +30,11 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
 
-      - name: Run hardhat node, deploy contracts (& generate contracts typescript output)
-        run: yarn chain & yarn deploy
+      - name: Deploy contracts on ephemeral Hardhat network and generate frontend ABIs
+        run: yarn workspace @se-2/hardhat hardhat deploy --network hardhat --reset
+
+      - name: Test smart contracts
+        run: yarn test
 
       - name: Run nextjs lint
         run: yarn next:lint --max-warnings=0

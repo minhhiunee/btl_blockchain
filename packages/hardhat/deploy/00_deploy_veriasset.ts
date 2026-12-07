@@ -61,6 +61,9 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
   const disputeResolution = await hre.ethers.getContractAt("DisputeResolution", disputeDeploy.address);
   const marketplace = await hre.ethers.getContractAt("AssetMarketplaceEscrow", marketplaceDeploy.address);
 
+  // MockUSDC uses 18 decimals; no price oracle is needed for the demo.
+  await (await marketplace.setMinimumBadgeValue(usdcDeploy.address, hre.ethers.parseEther("100"))).wait();
+
   const MARKETPLACE_ROLE = await assetNFT.MARKETPLACE_ROLE();
   const MINTER_ROLE = await reputationSBT.MINTER_ROLE();
   const ARBITER_ROLE = await disputeResolution.ARBITER_ROLE();

@@ -1,92 +1,178 @@
-# VeriAsset — Nền tảng Hộ chiếu Tài sản số & Chợ Ký quỹ Onchain
+# VeriAsset — Hộ chiếu Tài sản số & Chợ Ký quỹ Onchain
 
-**VeriAsset** là hệ thống thương mại điện tử và cho thuê tài sản phi tập trung đa danh mục trên Ethereum / Base Layer 2. Mỗi tài sản (bất động sản, xe cộ, thiết bị điện tử, hàng xa xỉ, tài sản số) được cấp **Hộ chiếu NFT**, xác thực nguồn gốc bởi tổ chức thẩm định, bảo vệ thanh toán qua **Smart Escrow**, và giải quyết tranh chấp bằng tòa trọng tài phi tập trung **Commit–Reveal**.
+**VeriAsset** là ứng dụng giao dịch và cho thuê tài sản đa danh mục trên nền tảng Ethereum/EVM. Mỗi tài sản được cấp **Hộ chiếu NFT**, gắn hồ sơ SHA-256, xác thực bởi đơn vị thẩm định và giao dịch qua **Smart Escrow**. Hệ thống hỗ trợ thanh toán ETH/VUSDC, thuê tài sản, đấu giá và giải quyết tranh chấp bằng **Commit–Reveal**.
 
----
+## 1. Kiến trúc và công nghệ
 
-## 1. Kiến trúc & Công nghệ cốt lõi
+### Smart contracts — Solidity 0.8.17
 
-### Smart Contracts (`packages/hardhat/contracts`) — Solidity `0.8.17`
-1. **`AssetPassportNFT.sol`** (`ERC-721` + `ERC-4907` + `ERC-2981` + `AccessControl` + `Pausable`):
-   - Cấp Hộ chiếu NFT đa danh mục (`RealEstate`, `Vehicle`, `Electronics`, `Luxury`, `Digital`, `Other`).
-   - Lưu mã băm **Salted SHA-256** hồ sơ pháp lý (`verifyDocumentHash` — Proof of Existence) giúp kiểm chứng tính toàn vẹn mà không tải file gốc lên server.
-   - Hỗ trợ **ERC-4907 (Rentable NFT)** tách biệt quyền sở hữu (`beneficialOwnerOf`) và quyền sử dụng có thời hạn (`userOf`), đồng thời hỗ trợ phân trang `getAssetsPaginated`.
-   - Hỗ trợ **ERC-2981** tự động chia tiền bản quyền cho người tạo gốc khi bán lại trên thị trường thứ cấp.
-2. **`AssetAttestationRegistry.sol`**:
-   - Hệ thống chứng nhận nguồn gốc (Attestation) phân quyền theo từng danh mục và gắn chặt với `documentHash` hiện hành của tài sản (`isAssetVerified`).
-   - Chỉ cho phép người mua đã hoàn tất giao dịch ký quỹ gửi đánh giá thật (`recordReview`), chống review ảo.
-3. **`ReputationSBT.sol`** (`ERC-5192 Soulbound Token`):
-   - Huy hiệu uy tín không thể chuyển nhượng (`TrustedSeller`, `VerifiedParticipant`, `TopArbitrator`), khóa cả `approve` và `setApprovalForAll`, chỉ cấp cho giao dịch đạt ngưỡng giá trị tối thiểu (`0.05 ETH`) để chống wash-trading.
-4. **`DisputeResolution.sol`** (`Staked Commit–Reveal Voting` + `Median Ruling`):
-   - Trọng tài phải đặt cọc ETH (`stakeAsArbiter`, tối thiểu `0.05 ETH`), bị cắt cọc (`0.01 ETH` slash) nếu bỏ phiếu sai lệch quá ngưỡng hoặc bỏ phiếu quá hạn; chặn xung đột lợi ích (`PartyCannotArbitrate`).
-   - Tính phán quyết bằng **Trung vị (Median)** chống thao túng ngoại lai, có cơ chế `resolveExpiredDispute` thoát deadlock nếu thiếu trọng tài, và tự động cấp huy hiệu `TopArbitrator`.
-5. **`AssetMarketplaceEscrow.sol`** (`ReentrancyGuard` + `Pausable` + `Pull-Payment` + `Pull-NFT`):
-   - Hỗ trợ 3 hình thức giao dịch: **Bán qua Ký quỹ ETH/VUSDC**, **Cho thuê (ERC-4907 + 2 bước trả đồ & cửa sổ kiểm tra 24h)**, và **Đấu giá English Auction (bước giá tối thiểu 5%, chống anti-sniping 10 phút)**.
-   - Áp dụng **Pull-Payment (`withdraw` / `withdrawToken`)**, **Pull-NFT (`claimNFT`)**, hoàn tiền khi người bán quá hạn (`claimRefundAfterTimeout`), và chia phí giao thức (`0.5%`) + bản quyền ERC-2981 nhất quán kể cả khi xử lý tranh chấp.
-6. **`MockUSDC.sol`** (`ERC-20`): Token thanh toán ổn định mô phỏng (`VUSDC`) có `faucetMint` phục vụ thử nghiệm thanh toán stablecoin trong Smart Escrow.
+Mã nguồn nằm trong `packages/hardhat/contracts`.
 
-### Frontend & Backend APIs (`packages/nextjs`)
-- **Next.js 14 (App Router)**, **React 18**, **TypeScript**, **Tailwind CSS + DaisyUI**.
-- **Wagmi v2**, **Viem v2**, **RainbowKit v2**.
-- **Upload ảnh an toàn (`/api/upload`)**: kiểm tra Magic Bytes (`PNG/JPEG/WebP`), chặn tuyệt đối `SVG/HTML` chống Stored XSS, giới hạn 5 MB (tự động lên **IPFS Pinata** nếu có `PINATA_JWT` hoặc lưu local `public/uploads/`). Tài liệu pháp lý không bao giờ upload lên server.
-- **Event Indexer (`/api/indexer`)**: tổng hợp nhật ký sự kiện on-chain theo thời gian thực (`AssetMinted`, `AssetListed`, `EscrowCompleted`, `AttestationIssued`).
+| Hợp đồng | Chức năng |
+|---|---|
+| `AssetPassportNFT.sol` | Hộ chiếu ERC-721 cho bất động sản, xe, điện tử, hàng xa xỉ, tài sản số và các tài sản khác; quyền sử dụng có thời hạn ERC-4907; bản quyền bán lại ERC-2981; phân quyền và phân trang |
+| `AssetAttestationRegistry.sol` | Xác thực theo danh mục, chứng nhận quyền sở hữu/chính hãng/kiểm định, nhật ký bảo trì và đánh giá sau giao dịch |
+| `ReputationSBT.sol` | Huy hiệu ERC-5192 không chuyển nhượng: người mua đã giao dịch, người bán và người tham gia trọng tài |
+| `DisputeResolution.sol` | Trọng tài đặt cọc, bỏ phiếu Commit–Reveal, phán quyết trung vị, quorum và xử lý tranh chấp quá hạn |
+| `AssetMarketplaceEscrow.sol` | Bán qua ký quỹ ETH/ERC-20, cho thuê, đấu giá, hoàn tiền, phí giao thức, royalty và rút tiền/NFT |
+| `MockUSDC.sol` | Token VUSDC ERC-20 với 18 chữ số thập phân và faucet phục vụ demo |
 
----
+**Hồ sơ và xác thực tài sản**
 
-## 2. Cơ sở thực tiễn tham khảo
-- **Hộ chiếu sản phẩm số (DPP):** *Aura Blockchain Consortium* (LVMH, Prada, Cartier), *De Beers Tracr*, *BMW & VeChain VerifyCar*.
-- **Ký quỹ & NFT Bất động sản:** *Propy* (giao dịch BĐS đầu tiên tại South Burlington, Vermont).
-- **Cho thuê không lưu ký:** Chuẩn chính thức Ethereum *ERC-4907 (Double Protocol)*.
-- **Xác thực onchain & SBT:** *Coinbase Verifications (EAS on Base)*, *Binance Account Bound (BAB)*.
-- **Trọng tài phi tập trung:** *Kleros* (phán quyết tranh chấp thuê nhà được tòa án Jalisco, Mexico công nhận).
+- Băm SHA-256 ngay trên trình duyệt, hỗ trợ salt; chỉ hash được ghi onchain.
+- Chứng nhận sở hữu, chính hãng và kiểm định phải có hash khác `0`, khớp hồ sơ hiện tại. Thay đổi hash tài liệu làm chứng nhận cũ không còn khớp.
+- Chứng nhận quyền sở hữu được đối chiếu với `beneficialOwnerOf`, xác định đúng chủ tài sản kể cả khi NFT đang ký quỹ. Chuyển chủ làm chứng nhận sở hữu của chủ cũ hết hiệu lực.
+- Nhật ký bảo trì được lưu riêng và không làm tài sản trở thành đã xác thực. Chứng nhận có thể được thu hồi bởi người cấp hoặc quản trị viên.
+- Đánh giá giao dịch được gửi bởi người mua sau khi escrow hoàn tất.
 
----
+**Giao dịch và thanh toán**
 
-## 3. Hướng dẫn cài đặt và chạy Local
+- Bán và đấu giá nhận thời hạn 1–90 ngày. Form kiểm tra giá/thời hạn trước khi mint và lấy tokenId từ sự kiện `AssetMinted` trong biên nhận đúng contract.
+- Mua bán dùng ETH hoặc VUSDC; người mua khóa tiền, người bán xác nhận giao, người mua xác nhận nhận hàng để giải ngân.
+- Người bán không thể đánh dấu giao hàng sau hạn. Người mua có thể yêu cầu hoàn tiền nếu người bán quá hạn giao.
+- Cho thuê dùng ERC-4907, tách chủ sở hữu và người sử dụng. Quy trình trả tài sản gồm yêu cầu trả và cửa sổ kiểm tra 24 giờ.
+- Đấu giá English Auction có bước tăng tối thiểu 5% và gia hạn 10 phút khi có giá mới sát hạn.
+- Phí giao thức mặc định 0,5%; xử lý royalty ERC-2981 khi thanh toán. Tiền được ghi nhận để rút bằng `withdraw`/`withdrawToken`; có `claimNFT` khi cần nhận NFT riêng.
+- Ngưỡng cấp huy hiệu được cấu hình theo từng đồng tiền; dữ liệu demo dùng `0.05 ETH` hoặc `100 VUSDC`.
 
-### Yêu cầu môi trường
-- **Node.js** `>= 18.17` (khuyến nghị Node 20 LTS; nếu dùng Node mới hơn vẫn chạy bình thường)
-- **Yarn** `3.2.3` (đã tích hợp sẵn trong `.yarn/releases/`)
+**Trọng tài Commit–Reveal**
 
-### Các bước chạy (3 Terminal)
+- Trọng tài đặt cọc tối thiểu `0.05 ETH`; bên mua và bên bán không được bỏ phiếu trong giao dịch của mình.
+- Commit và Reveal tuân theo thời hạn blockchain. Trọng tài không mở phiếu đúng hạn bị xử lý cọc, với mức phạt mặc định `0.01 ETH`.
+- Phán quyết dùng trung vị của các phiếu hợp lệ và yêu cầu đủ quorum. Cấu hình demo yêu cầu 2 phiếu.
+- Khi hết hạn mà thiếu quorum, `resolveExpiredDispute` hoàn tiền ký quỹ cho người mua và trả NFT cho người bán.
+- Phiếu được lưu theo mạng, contract, ví và mã tranh chấp. Giao diện hỗ trợ tải bản sao JSON, nhập lại phần trăm/salt và khôi phục phiếu sau khi đối chiếu hash Commit onchain.
+- Huy hiệu tham gia trọng tài được cấp khi mở phiếu trong một vụ việc đủ quorum.
 
-1. **Cài đặt thư viện (chạy 1 lần tại thư mục gốc):**
-   ```bash
-   yarn install
-   ```
+### Frontend và API
 
-2. **Terminal 1 — Khởi chạy mạng Blockchain Local (Hardhat Node):**
-   ```bash
-   yarn chain
-   ```
+Mã nguồn nằm trong `packages/nextjs`.
 
-3. **Terminal 2 — Deploy Smart Contracts & tạo dữ liệu mẫu:**
-   ```bash
-   yarn deploy
-   ```
-   > Lệnh này tự động deploy 6 hợp đồng (`MockUSDC` + 5 core contracts), phân quyền Verifier, nạp cọc Trọng tài `0.1 ETH` cho các ví thử nghiệm (`#0`, `#1`, `#2`), phát sẵn `5,000 VUSDC` cho các ví người dùng, seed 4 tài sản đa danh mục (Cho thuê ERC-4907, Bán ETH, Đấu giá, Bán VUSDC) và sinh ABI cho Frontend.
+- **Next.js 14**, **React 18**, **TypeScript**, **Tailwind CSS**, **DaisyUI**.
+- **Wagmi v2**, **Viem v2**, **RainbowKit v2**, hỗ trợ MetaMask, Burner Wallet và faucet local.
+- Các trang: chợ tài sản, cấp hộ chiếu, chi tiết tài sản, xác thực/trọng tài, tài khoản, debug contract và block explorer.
+- Dữ liệu tài sản được cập nhật định kỳ; số dư, huy hiệu và uy tín theo dõi block. Chợ có thông báo lỗi kết nối blockchain và nút thử lại.
+- Các điều kiện giao dịch dùng timestamp blockchain; tài sản đang tranh chấp vẫn hiển thị trong tài khoản người bán.
+- `/api/upload` nhận ảnh PNG/JPEG/WebP tối đa 5 MB, kiểm tra chữ ký tệp; lưu IPFS qua Pinata khi có `PINATA_JWT`, hoặc lưu local trong `public/uploads/`. Tệp hồ sơ được băm phía trình duyệt.
+- `/api/indexer` tổng hợp sự kiện `AssetMinted`, `AssetListed`, `EscrowCompleted`, `AttestationIssued` từ mạng local.
 
-4. **Terminal 3 — Khởi chạy giao diện Web (Next.js):**
-   ```bash
-   yarn start
-   ```
-   Truy cập: **http://localhost:3000**
+## 2. Cơ sở tham khảo
 
-### Kiểm thử, Bảo mật & Triển khai Testnet (Base Sepolia)
+- **Hộ chiếu sản phẩm số:** Aura Blockchain Consortium, De Beers Tracr, BMW & VeChain VerifyCar.
+- **Giao dịch tài sản và ký quỹ:** Propy.
+- **Cho thuê NFT:** ERC-4907 / Double Protocol.
+- **Attestation và Soulbound Token:** Ethereum Attestation Service, Coinbase Verifications, Binance Account Bound.
+- **Trọng tài phi tập trung:** Kleros.
+
+## 3. Cài đặt và triển khai
+
+### Môi trường
+
+- Node.js **20.x**.
+- Yarn **3.2.3**, có sẵn trong `.yarn/releases/`.
+
+Cài thư viện tại thư mục gốc:
+
 ```bash
-yarn security:check
-yarn test
-yarn workspace @se-2/hardhat hardhat coverage --network hardhat
+yarn install --immutable
+```
+
+Chạy lần lượt trong ba terminal:
+
+```bash
+# Terminal 1: khởi động blockchain local
+yarn chain
+```
+
+```bash
+# Terminal 2: deploy sạch, phân quyền, tạo dữ liệu mẫu và sinh ABI
+yarn demo:deploy
+```
+
+```bash
+# Terminal 3: khởi động giao diện
+yarn start
+```
+
+Truy cập **http://localhost:3000**. Có thể dùng `yarn deploy` cho các lần deploy thông thường.
+
+Script deploy tạo 6 contract, phân quyền đơn vị thẩm định, nạp cọc `0.1 ETH` cho các ví trọng tài `#0`, `#1`, `#2`, cấp `5,000 VUSDC` cho các ví demo và tạo 4 tài sản:
+
+| ID | Tài sản | Hình thức |
+|---|---|---|
+| 1 | Căn hộ Lumiere Riverside | Thuê ERC-4907 |
+| 2 | VinFast VF 8 | Bán ký quỹ ETH |
+| 3 | Omega Speedmaster | Đấu giá |
+| 4 | MacBook Pro | Bán ký quỹ VUSDC, chờ thẩm định |
+
+Cấu hình Pinata và kết nối ví được mô tả trong `packages/nextjs/.env.example`. Cấu hình triển khai contract nằm trong `packages/hardhat/.env.example`.
+
+Để chạy bản production, hoàn tất deploy/sinh ABI trước khi build:
+
+```bash
+yarn next:build
+yarn next:serve
+```
+
+Các lệnh triển khai contract Base Sepolia:
+
+```bash
 yarn deploy:base-sepolia
 yarn verify:base-sepolia
 ```
 
----
+## 4. Kịch bản demo
 
-## 4. Kịch bản Demo nhanh
+### Phân vai ví
 
-1. **Khám phá & Mua/Thuê:** Vào `Chợ tài sản` → dùng nút **Faucet** / **Burner Wallet** (hoặc chuyển sang Account `#3` trong MetaMask) để thử thuê Căn hộ ERC-4907, đặt giá Đấu giá Đồng hồ, hoặc mua Xe VF 8 qua Smart Escrow.
-2. **Kiểm chứng tài liệu (SHA-256):** Vào trang chi tiết bất kỳ tài sản nào → tab **Kiểm chứng tài liệu (SHA-256)** để kiểm tra tính toàn vẹn file.
-3. **Thẩm định nguồn gốc:** Chuyển sang ví Account `#0`, `#1` hoặc `#2` → vào `Xác thực & Trọng tài` → xác thực tài sản #4 (MacBook Pro).
-4. **Rút tiền & Huy hiệu SBT:** Sau khi xác nhận nhận hàng ở Escrow, vào `Tài khoản` để rút ETH từ **Pull-Payment** và xem **Soulbound Token (ERC-5192)** tự động cấp.
-5. **Tranh chấp Trọng tài:** Mở tranh chấp trong một đơn Escrow đang khóa tiền → vào `Xác thực & Trọng tài` → tab **Tòa Trọng tài** → dùng 2 ví (`#0` và `#1`) lần lượt **Commit** → **Advance to Reveal** → **Reveal** → **Chốt phán quyết**.
+| Ví | Vai trò |
+|---|---|
+| `#0` | Người bán |
+| `#1`, `#2` | Trọng tài |
+| `#3` | Người mua/người thuê |
+| `#4` | Người đấu giá thứ hai |
+
+### Các bước trình diễn
+
+1. **Kiểm chứng hồ sơ:** mở tài sản #1, chọn `demo-documents/asset-1.txt` trong tab kiểm chứng, để salt trống. Thử lại bằng `asset-1-changed.txt` để quan sát kết quả không khớp. Các file `asset-1.txt` đến `asset-4.txt` khớp hash của bốn tài sản mẫu.
+2. **Thẩm định:** dùng ví `#0` hoặc `#2`, vào cổng xác thực để cấp chứng nhận cho MacBook #4.
+3. **Mua ETH:** ví `#3` khóa tiền cho tài sản #2; ví `#0` xác nhận giao; ví `#3` xác nhận nhận hàng. Vào tài khoản để rút tiền, xem huy hiệu và gửi đánh giá.
+4. **Mua VUSDC:** dùng faucet token, approve thanh toán rồi mua MacBook qua escrow.
+5. **Cho thuê:** thuê tài sản #1, kiểm tra quyền sử dụng ERC-4907, yêu cầu trả và dùng ví chủ tài sản xác nhận hoàn cọc.
+6. **Đấu giá:** dùng ví `#3` và `#4` đặt giá tài sản #3, chốt phiên khi đến hạn, sau đó thực hiện giao nhận qua escrow.
+7. **Tranh chấp:** mở một giao dịch ký quỹ khác, gửi bằng chứng, dùng ví `#1` và `#2` lần lượt Commit → chuyển sang Reveal → Reveal → chốt phán quyết. Có thể tải và khôi phục bản sao phiếu JSON trên cổng trọng tài.
+
+### Điều khiển thời gian và chạy lại
+
+```bash
+# Tăng thời gian blockchain local thêm 86.401 giây
+yarn demo:advance
+```
+
+Tăng ba ngày trong PowerShell để kết thúc phiên đấu giá mẫu:
+
+```powershell
+$env:DEMO_SECONDS = '259201'
+yarn demo:advance
+Remove-Item Env:DEMO_SECONDS
+```
+
+Giao diện cập nhật theo block timestamp; đợi vài giây sau khi tua thời gian. Để chạy lại từ đầu, dừng và khởi động lại node local, chạy `yarn demo:deploy`, rồi reset lịch sử giao dịch của ví nếu ví còn nhớ nonce cũ. Sau thay đổi contract, deploy lại để cập nhật ABI trước khi chạy giao diện hoặc build.
+
+## 5. Kiểm thử và kiểm tra triển khai
+
+```bash
+yarn test
+yarn next:check-types
+yarn next:lint --max-warnings=0
+yarn hardhat:lint --max-warnings=0
+yarn security:check
+yarn workspace @se-2/hardhat hardhat coverage --network hardhat
+```
+
+- **24 test contract** bao gồm bán ETH/VUSDC, royalty, hoàn tiền, thuê, đấu giá, trọng tài, xác thực hồ sơ, thay đổi chủ, Soulbound Token và các tình huống quá hạn.
+- Test bất biến thực hiện **150 lượt thử**, kiểm tra cân đối ETH/VUSDC sau từng lượt, phân biệt lỗi nghiệp vụ dự kiến và thống kê giao dịch thành công.
+- `security:check` đo kích thước runtime bytecode theo EIP-170. Sáu contract đáp ứng mức 24.576 byte; marketplace có kích thước 23.007 byte trong cấu hình kiểm tra.
+- Các bước kiểm tra frontend gồm TypeScript, lint và production build; kiểm tra HTTP bao gồm các trang, indexer và từ chối HTML giả ảnh.
+- CI trên GitHub dùng Node 20, cài dependency theo lockfile, deploy mạng Hardhat tạm để sinh ABI, chạy test contract, lint và kiểm tra TypeScript.
+- Log kiểm tra nằm trong `verification-logs/`.

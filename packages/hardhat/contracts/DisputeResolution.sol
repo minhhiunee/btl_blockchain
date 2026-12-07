@@ -96,6 +96,7 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
     error NotCommitted(address arbiter);
     error AlreadyRevealed(address arbiter);
     error CommitPhaseStillActive();
+    error VotingDeadlinePassed();
     error QuorumNotMet();
     error DisputeNotExpired();
     error InvalidRevealHash();
@@ -233,6 +234,7 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
         if (d.status != DisputeStatus.CommitPhase) {
             revert InvalidPhase(DisputeStatus.CommitPhase, d.status);
         }
+        if (block.timestamp >= d.commitDeadline) revert VotingDeadlinePassed();
         if (msg.sender == d.buyer || msg.sender == d.seller) revert PartyCannotArbitrate();
         if (arbiterStake[msg.sender] < minArbiterStake) revert InsufficientArbiterStake();
 
@@ -287,6 +289,8 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
             revert InvalidPhase(DisputeStatus.RevealPhase, d.status);
         }
 
+        if (block.timestamp >= d.revealDeadline) revert VotingDeadlinePassed();
+
         ArbiterVote storage v = _votes[disputeId][msg.sender];
         if (!v.committed) revert NotCommitted(msg.sender);
         if (v.revealed) revert AlreadyRevealed(msg.sender);
@@ -308,7 +312,7 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
     }
 
     /// @notice Finalize dispute using MEDIAN of revealed scores, slash non-revealers after deadline,
-    ///         and reward honest arbiters with TopArbitrator SBT.
+    ///         and record participation with the legacy TopArbitrator badge.
     function finalizeDispute(uint256 disputeId) external nonReentrant {
         if (marketplace == address(0)) revert MarketplaceNotSet();
 
@@ -317,7 +321,7 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
         if (d.status != DisputeStatus.RevealPhase) {
             revert InvalidPhase(DisputeStatus.RevealPhase, d.status);
         }
-        if (d.revealCount == 0) revert QuorumNotMet();
+        if (d.revealCount < minQuorum) revert QuorumNotMet();
         bool allCommittedRevealed = d.revealCount == d.commitCount && d.revealCount >= minQuorum;
         if (!allCommittedRevealed && block.timestamp < d.revealDeadline) {
             revert QuorumNotMet();
@@ -354,7 +358,7 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
         emit DisputeFinalized(disputeId, d.listingId, finalBps);
     }
 
-    /// @notice Deadlock escape hatch: if commit or reveal deadline expires with 0 votes,
+    /// @notice Deadlock escape hatch: if the commit phase has no votes or the reveal phase lacks quorum,
     ///         slashes non-revealers and refunds 100% escrowed funds to buyer.
     function resolveExpiredDispute(uint256 disputeId) external nonReentrant {
         if (marketplace == address(0)) revert MarketplaceNotSet();
@@ -367,7 +371,7 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
             d.commitCount == 0;
         bool revealExpiredEmpty = d.status == DisputeStatus.RevealPhase &&
             block.timestamp >= d.revealDeadline &&
-            d.revealCount == 0;
+            d.revealCount < minQuorum;
 
         if (!commitExpiredEmpty && !revealExpiredEmpty) revert DisputeNotExpired();
 

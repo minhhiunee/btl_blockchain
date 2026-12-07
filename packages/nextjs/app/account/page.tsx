@@ -33,35 +33,35 @@ export default function AccountPage() {
     contractName: "AssetMarketplaceEscrow",
     functionName: "pendingWithdrawals",
     args: [address],
-    watch: false,
+    watch: true,
   });
 
   const { data: pendingTokenWei, refetch: refetchPendingToken } = useScaffoldReadContract({
     contractName: "AssetMarketplaceEscrow",
     functionName: "pendingTokenWithdrawals",
     args: [address, usdcContract?.address],
-    watch: false,
+    watch: true,
   });
 
   const { data: usdcBalanceRaw, refetch: refetchUsdcBalance } = useScaffoldReadContract({
     contractName: "MockUSDC",
     functionName: "balanceOf",
     args: [address],
-    watch: false,
+    watch: true,
   });
 
   const { data: badgesRaw } = useScaffoldReadContract({
     contractName: "ReputationSBT",
     functionName: "getBadgesOf",
     args: [address],
-    watch: false,
+    watch: true,
   });
 
   const { data: repRaw } = useScaffoldReadContract({
     contractName: "AssetAttestationRegistry",
     functionName: "getUserReputation",
     args: [address],
-    watch: false,
+    watch: true,
   });
 
   const [tab, setTab] = useState<"owned" | "renting" | "deals" | "badges">("owned");
@@ -87,7 +87,7 @@ export default function AccountPage() {
       a.owner.toLowerCase() === lower ||
       (a.latestListing &&
         a.latestListing.seller.toLowerCase() === lower &&
-        (a.latestListing.status <= 2 || a.latestListing.status === 7)),
+        (a.latestListing.status <= 2 || a.latestListing.status === 7 || a.latestListing.status === 4)),
   );
   const myRentingAssets = assets.filter(a => a.activeUser.toLowerCase() === lower);
   const myDeals = listings.filter(l => l.seller.toLowerCase() === lower || l.buyer.toLowerCase() === lower);

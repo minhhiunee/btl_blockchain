@@ -1,0 +1,30 @@
+
+
+WARNING: You are currently using Node.js v26.11.1, which is not supported by Hardhat. This can lead to unexpected behavior. See https://hardhat.org/nodejs-versions
+Nothing to compile
+No need to generate any newer typings.
+deploying "MockUSDC" (tx: 0x193e1e72353c7aa443e5c37baaa2bb35406c542a9839a9a9893e1442fc93b991)...: deployed at 0x5FbDB2315678afecb367f032d93F642f64180aa3 with 695623 gas
+An unexpected error occurred:
+
+Error: ERROR processing D:\VeriAsset\packages\hardhat\deploy\00_deploy_veriasset.ts:
+Error: cannot get the transaction for AssetPassportNFT's previous deployment, please check your node synced status.
+    at fetchIfDifferent (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\helpers.ts:884:17)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at runNextTicks (node:internal/process/task_queues:69:3)
+    at listOnTimeout (node:internal/timers:644:9)
+    at processTimers (node:internal/timers:618:7)
+    at async _deployOne (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\helpers.ts:907:24)
+    at async Object.deployVeriAsset [as func] (D:\VeriAsset\packages\hardhat\deploy\00_deploy_veriasset.ts:18:26)
+    at async DeploymentsManager.executeDeployScripts (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\DeploymentsManager.ts:1211:22)
+    at async DeploymentsManager.runDeploy (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\DeploymentsManager.ts:1060:5)
+    at async SimpleTaskDefinition.action (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\index.ts:450:5)
+    at DeploymentsManager.executeDeployScripts (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\DeploymentsManager.ts:1214:19)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at runNextTicks (node:internal/process/task_queues:69:3)
+    at listOnTimeout (node:internal/timers:644:9)
+    at processTimers (node:internal/timers:618:7)
+    at async DeploymentsManager.runDeploy (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\DeploymentsManager.ts:1060:5)
+    at async SimpleTaskDefinition.action (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\index.ts:450:5)
+    at async Environment._runTaskDefinition (D:\VeriAsset\packages\hardhat\node_modules\hardhat\src\internal\core\runtime-environment.ts:358:14)
+    at async Environment.run (D:\VeriAsset\packages\hardhat\node_modules\hardhat\src\internal\core\runtime-environment.ts:191:14)
+    at async SimpleTaskDefinition.action (D:\VeriAsset\packages\hardhat\node_modules\hardhat-deploy\src\index.ts:601:32)

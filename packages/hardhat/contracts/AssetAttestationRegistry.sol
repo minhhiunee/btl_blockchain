@@ -80,6 +80,7 @@ contract AssetAttestationRegistry is AccessControl {
     error AttestationAlreadyRevoked(bytes32 uid);
     error NotAttesterOrAdmin(address caller);
     error InvalidRating(uint8 rating);
+    error InvalidDocumentHash();
 
     constructor(address assetNFTAddress) {
         if (assetNFTAddress == address(0)) revert ZeroAddress();
@@ -145,6 +146,9 @@ contract AssetAttestationRegistry is AccessControl {
         if (!isCategoryVerifier[msg.sender][category]) {
             revert UnauthorizedCategoryVerifier(msg.sender, category);
         }
+
+        if (attType != AttestationType.MaintenanceLog &&
+            (dataHash == bytes32(0) || dataHash != info.documentHash)) revert InvalidDocumentHash();
 
         address currentBeneficialOwner = assetNFT.beneficialOwnerOf(assetId);
         uid = keccak256(
@@ -274,7 +278,9 @@ contract AssetAttestationRegistry is AccessControl {
                 att.attType == AttestationType.AuthenticityVerified ||
                 att.attType == AttestationType.InspectionPassed;
             if (!isVerifType) continue;
-            if (att.dataHash == bytes32(0) || att.dataHash == currentDocHash) {
+            if (att.attType == AttestationType.OwnershipVerified &&
+                att.subject != assetNFT.beneficialOwnerOf(assetId)) continue;
+            if (att.dataHash != bytes32(0) && att.dataHash == currentDocHash) {
                 return true;
             }
         }

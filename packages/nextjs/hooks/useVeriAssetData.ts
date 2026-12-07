@@ -79,7 +79,7 @@ export function useVeriAssetData() {
 
   const enabled = Boolean(publicClient && nftContract && registryContract && marketContract);
 
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
       "veriasset-data",
       targetNetwork.id,
@@ -90,7 +90,8 @@ export function useVeriAssetData() {
     enabled,
     staleTime: 20_000,
     gcTime: 10 * 60_000,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: 4000,
     placeholderData: previousData => previousData,
     queryFn: async () => {
       if (!publicClient || !nftContract || !registryContract || !marketContract) {
@@ -203,6 +204,7 @@ export function useVeriAssetData() {
     listings: data?.listings ?? [],
     isLoading: isLoading && !data,
     isFetching,
+    error,
     refetchAll,
   };
 }

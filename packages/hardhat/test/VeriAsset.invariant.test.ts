@@ -99,6 +99,8 @@ describe("VeriAsset Stateful Fuzz & Solvency Invariant Suite", function () {
       expect(actualUsdc).to.equal(expectedUsdc, "VUSDC solvency mismatch!");
     };
 
+    let successfulTransactions = 0;
+    const blockBefore = await ethers.provider.getBlockNumber();
     for (let step = 0; step < 150; step++) {
       const actor = actors[nextRand() % actors.length];
       const action = nextRand() % 11;
@@ -179,13 +181,32 @@ describe("VeriAsset Stateful Fuzz & Solvency Invariant Suite", function () {
             await time.increase(3600);
           }
         }
-      } catch {
-        // Expected domain reverts during fuzzing are fine; invariant must ALWAYS hold
+      } catch (error: any) {
+        const knownErrors = [marketplace, assetNFT, mockUSDC, disputeCourt, registry, sbt];
+        const data = error?.data;
+        const expected =
+          typeof data === "string" &&
+          knownErrors.some(contract => {
+            try {
+              const parsed = contract.interface.parseError(data);
+              return parsed !== null && parsed.name !== "Panic" && parsed.name !== "Error";
+            } catch {
+              return false;
+            }
+          });
+        if (!expected) throw error;
       }
-
-      if (step % 15 === 0 || step === 149) {
-        await checkSolvencyInvariant();
+      await checkSolvencyInvariant();
+    }
+    const blockAfter = await ethers.provider.getBlockNumber();
+    for (let n = blockBefore + 1; n <= blockAfter; n++) {
+      const block = await ethers.provider.getBlock(n);
+      for (const hash of block?.transactions ?? []) {
+        if ((await ethers.provider.getTransactionReceipt(hash))?.status === 1) successfulTransactions++;
       }
     }
+    expect(successfulTransactions).to.be.greaterThan(10);
+    expect(await marketplace.totalListings()).to.be.greaterThan(0n);
+    console.log(`Randomized sequence: 150 attempts; ${successfulTransactions} successful transactions`);
   });
 });

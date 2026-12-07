@@ -136,8 +136,8 @@ export const BADGE_LABELS: Record<number, { title: string; subtitle: string; col
     color: "from-emerald-500 to-teal-600",
   },
   2: {
-    title: "Trọng tài Cộng đồng",
-    subtitle: "Tham gia xét xử tranh chấp công tâm",
+    title: "Đã tham gia trọng tài",
+    subtitle: "Đã mở phiếu trong một vụ tranh chấp đủ quorum",
     color: "from-amber-500 to-orange-600",
   },
 };
@@ -213,8 +213,8 @@ export async function sha256Hex(file: File, salt?: string): Promise<`0x${string}
   return `0x${hex}`;
 }
 
-export function formatTimeRemaining(deadlineSeconds: number): string {
-  const diff = deadlineSeconds - Math.floor(Date.now() / 1000);
+export function formatTimeRemaining(deadlineSeconds: number, nowSeconds = Math.floor(Date.now() / 1000)): string {
+  const diff = deadlineSeconds - nowSeconds;
   if (diff <= 0) return "Đã hết hạn";
   const days = Math.floor(diff / 86400);
   const hours = Math.floor((diff % 86400) / 3600);

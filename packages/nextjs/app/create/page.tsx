@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { decodeEventLog, parseEther } from "viem";
+import { decodeEventLog, parseAbiItem, parseEther } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { CheckCircleIcon, DocumentTextIcon, MapPinIcon, PhotoIcon, ShieldCheckIcon } from "@heroicons/react/24/outline";
 import { useDeployedContractInfo, useScaffoldWriteContract } from "~~/hooks/scaffold-eth";
@@ -102,6 +102,15 @@ export default function CreateAssetPage() {
       return;
     }
 
+    const days = Number(durationDays);
+    if (listImmediately && (!Number.isInteger(days) || days < 1 || days > (mode === 1 ? 365 : 90))) {
+      notification.error("Thời hạn không hợp lệ: bán/đấu giá 1–90 ngày, thuê 1–365 ngày");
+      return;
+    }
+    if (listImmediately && (Number(priceEth) <= 0 || !Number.isFinite(Number(priceEth)))) {
+      notification.error("Giá phải lớn hơn 0");
+      return;
+    }
     setSubmitting(true);
     try {
       setStepStatus("Đang tạo metadata...");
@@ -139,13 +148,19 @@ export default function CreateAssetPage() {
       let mintedTokenId: bigint | null = null;
       for (const log of mintReceipt.logs) {
         try {
+          if (log.address.toLowerCase() !== nftContract.address.toLowerCase()) continue;
           const decoded = decodeEventLog({
-            abi: nftContract.abi,
+            abi: [
+              parseAbiItem(
+                "event AssetMinted(uint256 indexed tokenId, address indexed creator, uint8 indexed category, bytes32 documentHash, string tokenURI)",
+              ),
+            ],
+            eventName: "AssetMinted",
             data: log.data,
             topics: log.topics,
           });
           if (decoded.eventName === "AssetMinted") {
-            mintedTokenId = (decoded.args as { tokenId: bigint }).tokenId;
+            mintedTokenId = decoded.args.tokenId;
             break;
           }
         } catch {
@@ -153,14 +168,7 @@ export default function CreateAssetPage() {
         }
       }
 
-      if (!mintedTokenId) {
-        const total = await publicClient.readContract({
-          address: nftContract.address,
-          abi: nftContract.abi,
-          functionName: "totalAssets",
-        });
-        mintedTokenId = total as bigint;
-      }
+      if (!mintedTokenId) throw new Error("Không tìm thấy AssetMinted trong biên nhận mint");
 
       if (listImmediately && mintedTokenId) {
         setStepStatus("Bước 2/3: Đang ủy quyền cho Smart Escrow...");
@@ -505,7 +513,7 @@ export default function CreateAssetPage() {
                     <input
                       type="number"
                       min="1"
-                      max="365"
+                      max={mode === 1 ? 365 : 90}
                       required
                       className="input input-bordered input-sm tabular-nums"
                       value={durationDays}
