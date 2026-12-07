@@ -128,17 +128,17 @@ export const BADGE_LABELS: Record<number, { title: string; subtitle: string; col
   0: {
     title: "Thành viên Đã giao dịch",
     subtitle: "Hoàn tất giao dịch ký quỹ hợp lệ",
-    color: "from-sky-500 to-indigo-600",
+    color: "border-t-primary",
   },
   1: {
     title: "Người bán Uy tín",
     subtitle: "Giao dịch thành công qua Smart Escrow",
-    color: "from-emerald-500 to-teal-600",
+    color: "border-t-accent",
   },
   2: {
     title: "Đã tham gia trọng tài",
     subtitle: "Đã mở phiếu trong một vụ tranh chấp đủ quorum",
-    color: "from-amber-500 to-orange-600",
+    color: "border-t-warning",
   },
 };
 

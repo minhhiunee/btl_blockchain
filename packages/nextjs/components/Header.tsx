@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -88,20 +88,32 @@ export const Header = () => {
     useCallback(() => setIsDrawerOpen(false), []),
   );
 
+  useEffect(() => {
+    if (!isDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isDrawerOpen]);
+
   return (
-    <header className="sticky top-0 z-30 navbar bg-base-100/95 backdrop-blur-sm border-b border-base-300 min-h-[64px] px-3 sm:px-6 justify-between">
+    <header className="sticky top-0 z-30 navbar bg-base-100 border-b border-base-300 min-h-[64px] px-3 sm:px-6 justify-between">
       <div className="navbar-start w-auto">
         <div className="lg:hidden dropdown" ref={burgerMenuRef}>
           <button
             type="button"
             aria-label="Mở menu"
-            className="btn btn-ghost btn-sm px-2 mr-1"
+            aria-expanded={isDrawerOpen}
+            aria-controls="mobile-nav-drawer"
+            className="btn btn-ghost min-h-[44px] min-w-[44px] px-2 mr-1"
             onClick={() => setIsDrawerOpen(prev => !prev)}
           >
             <Bars3Icon className="h-5 w-5" />
           </button>
           {isDrawerOpen && (
             <ul
+              id="mobile-nav-drawer"
               className="menu menu-compact dropdown-content mt-3 p-2 shadow-lg bg-base-100 border border-base-300 rounded-xl w-60 gap-1"
               onClick={() => setIsDrawerOpen(false)}
             >

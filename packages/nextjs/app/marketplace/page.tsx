@@ -171,10 +171,9 @@ function MarketplaceContent() {
 
       {/* Results */}
       {isLoading && assets.length === 0 ? (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {[1, 2, 3, 4, 5, 6].map(i => (
-            <div key={i} className="h-80 rounded-xl bg-base-100 border border-base-300 animate-pulse" />
-          ))}
+        <div className="registry-panel p-12 text-center space-y-2">
+          <span className="loading loading-spinner loading-sm text-primary" />
+          <p className="text-sm font-medium text-base-content/75 m-0">Đang tải danh sách tài sản từ chuỗi...</p>
         </div>
       ) : filteredAssets.length === 0 ? (
         <div className="registry-panel p-12 text-center space-y-3">

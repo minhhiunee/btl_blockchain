@@ -97,7 +97,7 @@ export default function AccountPage() {
   const completedDeals = rep ? Number(rep.completedDeals) : 0;
   const totalReviews = rep ? Number(rep.totalReviews) : 0;
   const totalScore = rep ? Number(rep.totalScore) : 0;
-  const avgRating = totalReviews > 0 ? (totalScore / totalReviews).toFixed(1) : "—";
+  const avgRating = totalReviews > 0 ? (totalScore / totalReviews).toFixed(1) : "Chưa có";
   const pendingEth = pendingWei ? BigInt(pendingWei as unknown as bigint) : 0n;
   const pendingVusdc = pendingTokenWei ? BigInt(pendingTokenWei as unknown as bigint) : 0n;
   const walletVusdc = usdcBalanceRaw ? BigInt(usdcBalanceRaw as unknown as bigint) : 0n;
@@ -390,19 +390,16 @@ export default function AccountPage() {
               {badges.map(b => {
                 const info = BADGE_LABELS[Number(b.badgeType)] || BADGE_LABELS[0];
                 return (
-                  <div
-                    key={Number(b.tokenId)}
-                    className={`p-5 rounded-xl text-white bg-gradient-to-br ${info.color} space-y-3`}
-                  >
+                  <div key={Number(b.tokenId)} className={`registry-panel border-t-2 ${info.color} p-5 space-y-3`}>
                     <div className="flex items-center justify-between">
-                      <span className="badge bg-white/20 border-0 text-white text-xs gap-1">
+                      <span className="badge badge-sm bg-base-200 border-base-300 text-base-content text-xs gap-1 font-mono tabular-nums">
                         <LockClosedIcon className="h-3 w-3" /> Soulbound #{Number(b.tokenId)}
                       </span>
-                      <ShieldCheckIcon className="h-5 w-5 opacity-90" />
+                      <ShieldCheckIcon className="h-5 w-5 text-primary" />
                     </div>
-                    <div className="font-display text-lg font-extrabold">{info.title}</div>
-                    <p className="text-xs opacity-90 m-0">{info.subtitle}</p>
-                    <div className="text-[11px] opacity-80 pt-2 border-t border-white/20 tabular-nums">
+                    <div className="font-display text-lg font-extrabold text-base-content">{info.title}</div>
+                    <p className="text-xs text-base-content/75 m-0">{info.subtitle}</p>
+                    <div className="text-[11px] text-base-content/60 pt-2 border-t border-base-300 tabular-nums">
                       Cấp ngày: {new Date(Number(b.issuedAt) * 1000).toLocaleDateString("vi-VN")}
                     </div>
                   </div>

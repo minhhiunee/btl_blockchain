@@ -27,7 +27,7 @@ const monoFont = JetBrains_Mono({
 });
 
 export const metadata = getMetadata({
-  title: "VeriAsset — Hộ chiếu tài sản số & Chợ ký quỹ Onchain",
+  title: "VeriAsset: Hộ chiếu tài sản số và Chợ ký quỹ Onchain",
   description:
     "Nền tảng giao dịch và cho thuê tài sản đa danh mục với hộ chiếu NFT (ERC-721/4907), ký quỹ thông minh, xác thực nguồn gốc và trọng tài phi tập trung.",
 });

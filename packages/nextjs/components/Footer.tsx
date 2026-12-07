@@ -14,7 +14,7 @@ export const Footer = () => {
     <footer className="border-t border-base-300 bg-base-100 py-6 px-4 sm:px-6">
       <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="text-sm font-semibold">VeriAsset — Sổ đăng ký Hộ chiếu Tài sản &amp; Ký quỹ Onchain</div>
+          <div className="text-sm font-semibold">VeriAsset: Sổ đăng ký Hộ chiếu Tài sản và Ký quỹ Onchain</div>
           <div className="text-xs text-base-content/65">
             Chuẩn hỗ trợ: ERC-721, ERC-4907 (Cho thuê), ERC-2981 (Bản quyền), ERC-5192 (Soulbound)
           </div>

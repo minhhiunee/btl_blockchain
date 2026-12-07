@@ -36,13 +36,8 @@ h4 {
   @apply bg-base-100 border border-base-300 rounded-xl;
 }
 
-.glass-card {
-  @apply bg-base-100 border border-base-300 rounded-xl;
-}
-
-.passport-grid {
-  background-image: radial-gradient(oklch(var(--bc) / 0.08) 1px, transparent 1px);
-  background-size: 16px 16px;
+.registry-document {
+  @apply bg-base-100 border border-base-300 border-t-2 border-t-primary rounded-xl;
 }
 
 .tabular-nums {

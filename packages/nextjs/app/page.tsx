@@ -56,11 +56,11 @@ export default function HomePage() {
 
           {/* Signature Visual Moment: Live Interactive Passport Specimen */}
           <div className="lg:col-span-6">
-            <div className="registry-panel passport-grid p-5 sm:p-6 space-y-4">
+            <div className="registry-document p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-base-300 pb-3">
                 <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-accent" />
-                  <span className="text-xs font-semibold text-base-content/80">Mẫu Hộ chiếu Onchain trực tiếp</span>
+                  <DocumentCheckIcon className="h-4 w-4 text-primary shrink-0" />
+                  <span className="text-xs font-semibold text-base-content/80">Hồ sơ Hộ chiếu Onchain</span>
                 </div>
                 <span className="font-mono text-xs text-base-content/60 tabular-nums">
                   {specimenAsset ? `VPASS #${specimenAsset.tokenId}` : "Chuẩn ERC-721 / 4907"}
@@ -137,9 +137,9 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Horizontal Registry Ledger Strip */}
+      {/* Horizontal Registry Ledger Strip (live onchain counts only) */}
       <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-6">
-        <div className="registry-panel grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-base-300">
+        <div className="registry-panel grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-base-300">
           <div className="p-4 sm:p-5">
             <div className="text-xs text-base-content/65">Hộ chiếu NFT đã cấp</div>
             <div className="font-display text-2xl sm:text-3xl font-extrabold text-primary tabular-nums mt-1">
@@ -156,12 +156,6 @@ export default function HomePage() {
             <div className="text-xs text-base-content/65">Giao dịch đang mở / ký quỹ</div>
             <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums mt-1">
               {activeListingsCount}
-            </div>
-          </div>
-          <div className="p-4 sm:p-5">
-            <div className="text-xs text-base-content/65">Danh mục tài sản</div>
-            <div className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums mt-1">
-              {ASSET_CATEGORIES.length}
             </div>
           </div>
         </div>
@@ -211,10 +205,9 @@ export default function HomePage() {
         </div>
 
         {isLoading && featuredAssets.length === 0 ? (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {[1, 2, 3].map(i => (
-              <div key={i} className="h-80 rounded-xl bg-base-100 border border-base-300 animate-pulse" />
-            ))}
+          <div className="registry-panel p-10 text-center space-y-2">
+            <span className="loading loading-spinner loading-sm text-primary" />
+            <p className="text-sm font-medium text-base-content/75 m-0">Đang tải danh sách tài sản từ chuỗi...</p>
           </div>
         ) : featuredAssets.length === 0 ? (
           <div className="registry-panel p-10 text-center space-y-3">
@@ -246,10 +239,11 @@ export default function HomePage() {
 
         <div className="registry-panel grid sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-base-300">
           <div className="p-5 space-y-2.5">
-            <div className="flex items-center gap-2 text-primary font-display font-bold text-sm">
-              <DocumentCheckIcon className="h-5 w-5 shrink-0" />
-              <span>1. Cấp Hộ chiếu NFT</span>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs font-semibold text-primary tabular-nums">01</span>
+              <DocumentCheckIcon className="h-4 w-4 text-base-content/60 shrink-0" />
             </div>
+            <div className="font-display font-bold text-sm text-base-content">Cấp Hộ chiếu NFT</div>
             <p className="text-xs text-base-content/75 leading-relaxed m-0">
               Khởi tạo NFT chuẩn ERC-721 / ERC-4907 / ERC-2981 kèm mã băm SHA-256 hồ sơ gốc để đối chiếu toàn vẹn tài
               liệu.
@@ -257,10 +251,11 @@ export default function HomePage() {
           </div>
 
           <div className="p-5 space-y-2.5">
-            <div className="flex items-center gap-2 text-accent font-display font-bold text-sm">
-              <CheckBadgeIcon className="h-5 w-5 shrink-0" />
-              <span>2. Thẩm định nguồn gốc</span>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs font-semibold text-primary tabular-nums">02</span>
+              <CheckBadgeIcon className="h-4 w-4 text-base-content/60 shrink-0" />
             </div>
+            <div className="font-display font-bold text-sm text-base-content">Thẩm định nguồn gốc</div>
             <p className="text-xs text-base-content/75 leading-relaxed m-0">
               Đơn vị đăng kiểm, văn phòng đất đai hoặc hãng sản xuất ký chứng nhận Attestation theo đúng danh mục cấp
               phép.
@@ -268,10 +263,11 @@ export default function HomePage() {
           </div>
 
           <div className="p-5 space-y-2.5">
-            <div className="flex items-center gap-2 text-warning font-display font-bold text-sm">
-              <LockClosedIcon className="h-5 w-5 shrink-0" />
-              <span>3. Ký quỹ Smart Escrow</span>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs font-semibold text-primary tabular-nums">03</span>
+              <LockClosedIcon className="h-4 w-4 text-base-content/60 shrink-0" />
             </div>
+            <div className="font-display font-bold text-sm text-base-content">Ký quỹ Smart Escrow</div>
             <p className="text-xs text-base-content/75 leading-relaxed m-0">
               ETH thanh toán hoặc tiền cọc được khóa an toàn trong hợp đồng và chỉ giải ngân qua Pull-Payment khi hoàn
               tất bàn giao.
@@ -279,10 +275,11 @@ export default function HomePage() {
           </div>
 
           <div className="p-5 space-y-2.5">
-            <div className="flex items-center gap-2 text-error font-display font-bold text-sm">
-              <ScaleIcon className="h-5 w-5 shrink-0" />
-              <span>4. Trọng tài &amp; Huy hiệu SBT</span>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs font-semibold text-primary tabular-nums">04</span>
+              <ScaleIcon className="h-4 w-4 text-base-content/60 shrink-0" />
             </div>
+            <div className="font-display font-bold text-sm text-base-content">Trọng tài &amp; Huy hiệu SBT</div>
             <p className="text-xs text-base-content/75 leading-relaxed m-0">
               Tranh chấp xét xử qua bỏ phiếu kín Commit–Reveal; giao dịch thành công mở đánh giá thật và cấp Soulbound
               ERC-5192.

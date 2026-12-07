@@ -549,7 +549,7 @@ export default function CreateAssetPage() {
 
         {/* Live Passport Preview Right */}
         <div className="lg:col-span-5 lg:sticky lg:top-24">
-          <div className="registry-panel passport-grid p-5 space-y-4">
+          <div className="registry-document p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-base-300 pb-3">
               <span className="text-xs font-semibold text-base-content/70">Xem trước Hộ chiếu tài sản</span>
               <span className="font-mono text-xs text-base-content/60">VPASS (Draft)</span>
