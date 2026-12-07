@@ -109,4 +109,49 @@ describe("Demo deadline regressions", function () {
       expect(await sbt.hasBadge(buyer.address, 0)).to.equal(index === 1);
     }
   });
+
+  it("blocks openDispute after inspection window expires in Delivered and CheckoutRequested", async () => {
+    const [, seller, buyer] = await ethers.getSigners();
+    const nft = await (await ethers.getContractFactory("AssetPassportNFT")).deploy();
+    const registry = await (await ethers.getContractFactory("AssetAttestationRegistry")).deploy(await nft.getAddress());
+    const sbt = await (await ethers.getContractFactory("ReputationSBT")).deploy();
+    const court = await (await ethers.getContractFactory("DisputeResolution")).deploy(60, 60, 2);
+    const market = await (
+      await ethers.getContractFactory("AssetMarketplaceEscrow")
+    ).deploy(await nft.getAddress(), await registry.getAddress(), await sbt.getAddress(), await court.getAddress());
+    const ma = await market.getAddress();
+    await nft.grantRole(await nft.MARKETPLACE_ROLE(), ma);
+    await registry.grantRole(await registry.MARKETPLACE_ROLE(), ma);
+    await sbt.grantRole(await sbt.MINTER_ROLE(), ma);
+    await court.setMarketplace(ma);
+
+    // 1) Sale Delivered past INSPECTION_WINDOW
+    await nft.connect(seller).mintAsset("data:sale", 0, ethers.id("sale-doc"), 0);
+    await nft.connect(seller).approve(ma, 1);
+    await market.connect(seller).listAssetForSale(1, ethers.parseEther("1"), 86400);
+    await market.connect(buyer).fundPurchase(1, { value: ethers.parseEther("1") });
+    await market.connect(seller).markDelivered(1);
+    const saleDeadline = (await market.getListing(1)).deadline;
+    await time.increaseTo(saleDeadline);
+    await expect(market.connect(buyer).openDispute(1, "late-dispute")).to.be.revertedWithCustomError(
+      market,
+      "DisputeWindowClosed",
+    );
+    await market.connect(seller).confirmReceipt(1);
+
+    // 2) Rent CheckoutRequested past RENTAL_INSPECTION_WINDOW
+    await nft.connect(seller).mintAsset("data:rent", 0, ethers.id("rent-doc"), 0);
+    await nft.connect(seller).approve(ma, 2);
+    await market.connect(seller).listAssetForRent(2, ethers.parseEther("0.1"), ethers.parseEther("0.5"), 10);
+    await market.connect(buyer).rentAsset(2, 1, { value: ethers.parseEther("0.6") });
+    await time.increase(86401);
+    await market.connect(buyer).requestRentalCheckout(2);
+    const rentDeadline = (await market.getListing(2)).deadline;
+    await time.increaseTo(rentDeadline);
+    await expect(market.connect(seller).openDispute(2, "late-rent-dispute")).to.be.revertedWithCustomError(
+      market,
+      "DisputeWindowClosed",
+    );
+    await market.connect(buyer).completeRental(2);
+  });
 });

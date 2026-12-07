@@ -9,6 +9,6 @@ deploying "AssetPassportNFT" (tx: 0xb6499c539221c16e13a440e5bde208458ba09e9ff2dc
 deploying "AssetAttestationRegistry" (tx: 0x327427f302bb903db9e69883770ebcfea30b99b17f47b4b9eef0eccff1b07846)...: deployed at 0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0 with 2593896 gas
 deploying "ReputationSBT" (tx: 0x1c14078f32d195ce304fcadc5ae743bb5eda178b81162d8423ad6f40002ed037)...: deployed at 0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9 with 1995200 gas
 deploying "DisputeResolution" (tx: 0x8299ce2e5961033dc5a7e310284d1ee20d3668546f5da454d3815e6c8275393b)...: deployed at 0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9 with 3365266 gas
-deploying "AssetMarketplaceEscrow" (tx: 0x9d141da4102930fccb91cfc9fdae6f3b4b4738908f43133dd21daa6b7c8cbce3)...: deployed at 0x5FC8d32690cc91D4c39d9d3abcBD16989F875707 with 5146358 gas
+deploying "AssetMarketplaceEscrow" (tx: 0xdf6bef60bf1f2be5eb5510899cf2a7936414860015f83348d60cf3cbab525099)...: deployed at 0x5FC8d32690cc91D4c39d9d3abcBD16989F875707 with 5174706 gas
 ✅ Seeded MockUSDC + 4 demo multi-category assets (Rent, ETH Sale, Auction, VUSDC Sale)
 📝 Updated TypeScript contract definition file on ../nextjs/contracts/deployedContracts.ts

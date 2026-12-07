@@ -7,6 +7,6 @@ PASS | AssetPassportNFT           | 12468 / 24576 bytes (50.7%)
 PASS | AssetAttestationRegistry   | 11627 / 24576 bytes (47.3%)
 PASS | ReputationSBT              | 8517 / 24576 bytes (34.7%)
 PASS | DisputeResolution          | 14467 / 24576 bytes (58.9%)
-PASS | AssetMarketplaceEscrow     | 23007 / 24576 bytes (93.6%)
+PASS | AssetMarketplaceEscrow     | 23138 / 24576 bytes (94.1%)
 PASS | MockUSDC                   | 2497 / 24576 bytes (10.2%)
 === All contracts within EIP-170 bytecode limits ===

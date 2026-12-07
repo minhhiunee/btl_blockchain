@@ -132,6 +132,7 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
     error AuctionStillRunning();
     error DeadlineNotReached();
     error DeliveryDeadlinePassed();
+    error DisputeWindowClosed();
     error RentalStillActive();
     error InvalidRentDays(uint32 numDays, uint32 maxDays);
     error AlreadyReviewed();
@@ -586,6 +587,12 @@ contract AssetMarketplaceEscrow is ReentrancyGuard, Pausable, AccessControl, IER
             l.status != EscrowStatus.CheckoutRequested
         ) {
             revert InvalidStatus(l.status);
+        }
+        if (
+            (l.status == EscrowStatus.Delivered || l.status == EscrowStatus.CheckoutRequested) &&
+            block.timestamp >= l.deadline
+        ) {
+            revert DisputeWindowClosed();
         }
 
         l.status = EscrowStatus.Disputed;
