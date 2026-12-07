@@ -1,47 +1,49 @@
 
-
 WARNING: You are currently using Node.js v26.11.1, which is not supported by Hardhat. This can lead to unexpected behavior. See https://hardhat.org/nodejs-versions
-Compiled 3 Solidity files successfully (evm target: london).
+
+
 
 
   Demo deadline regressions
-    √ rejects late delivery and votes, and uses the refund fallback for insufficient quorum after timeout (8526ms)
-    √ requires matching nonzero document hashes and invalidates ownership attestations after transfer (1638ms)
-    √ uses a separate VUSDC badge threshold without changing the ETH threshold (1932ms)
+    √ rejects late delivery and votes, and uses the refund fallback for insufficient quorum after timeout (4131ms)
+    √ requires matching nonzero document hashes and invalidates ownership attestations after transfer (291ms)
+    √ uses a separate VUSDC badge threshold without changing the ETH threshold (581ms)
 
   VeriAsset Stateful Fuzz & Solvency Invariant Suite
 Randomized sequence: 150 attempts; 116 successful transactions
-    √ preserves exact ETH & VUSDC solvency invariants across 150 randomized operations (61855ms)
+    √ preserves exact ETH & VUSDC solvency invariants across 150 randomized operations (67477ms)
 
   VeriAsset Platform (Hardened Audit Suite)
     AssetPassportNFT & Custody Beneficial Owner & Pagination
-      √ mints multi-category NFT, tracks custodyDepositor when listed, and paginates (274ms)
-      √ F-11: invalidates verification immediately if documentHash is tampered after verification (139ms)
-      √ rejects royalty >10%, empty URI, and expires ERC-4907 automatically (156ms)
+      √ mints multi-category NFT, tracks custodyDepositor when listed, and paginates (158ms)
+      √ F-11: invalidates verification immediately if documentHash is tampered after verification (76ms)
+      √ rejects royalty >10%, empty URI, and expires ERC-4907 automatically (71ms)
     ReputationSBT (ERC-5192) & Anti-Wash-Trading
-      √ blocks transfers and approvals on Soulbound Tokens (138ms)
-      √ F-12: does NOT mint SBT for dust 1 wei wash trades (217ms)
+      √ blocks transfers and approvals on Soulbound Tokens (59ms)
+      √ F-12: does NOT mint SBT for dust 1 wei wash trades (104ms)
     Sale Escrow (ETH & VUSDC), Timeouts, Royalties, Fee & Anti-Griefing
-      √ F-01: rejects short escrowDuration (<1 day) and resets inspection window on markDelivered (281ms)
-      √ F-03: allows buyer to reclaim 100% funds via claimRefundAfterTimeout if seller vanishes (143ms)
-      √ completes full sale with 0.5% protocol fee + 5% ERC-2981 royalty + SBT + review (370ms)
-      √ supports ERC-20 MockUSDC escrow end-to-end with withdrawToken (278ms)
-      √ F-05 & Attack Test: MaliciousNFTReceiver cannot brick settlement; ReentrancyAttacker fails (820ms)
+      √ F-01: rejects short escrowDuration (<1 day) and resets inspection window on markDelivered (147ms)
+      √ F-03: allows buyer to reclaim 100% funds via claimRefundAfterTimeout if seller vanishes (104ms)
+      √ completes full sale with 0.5% protocol fee + 5% ERC-2981 royalty + SBT + review (210ms)
+      √ supports ERC-20 MockUSDC escrow end-to-end with withdrawToken (139ms)
+      √ F-05 & Attack Test: MaliciousNFTReceiver cannot brick settlement; ReentrancyAttacker fails (657ms)
     F-04: Two-Step Rental Checkout + Inspection Window
-      √ prevents renter from draining deposit immediately and allows landlord dispute or delayed claim (414ms)
+      √ prevents renter from draining deposit immediately and allows landlord dispute or delayed claim (565ms)
     F-09: English Auction 5% Min Increment & Anti-Sniping
-      √ enforces 5% min increment and extends deadline on last-minute bid (239ms)
+      √ enforces 5% min increment and extends deadline on last-minute bid (412ms)
     F-02 & F-06: Commit-Reveal Median, Conflict Check, Slashing & Deadlock Escape
-      √ enforces median against outlier, blocks parties from voting, slashes non-revealer, mints TopArbitrator SBT (599ms)
-      √ F-02: resolves expired dispute with 0 commits via resolveExpiredDispute (418ms)
+      √ enforces median against outlier, blocks parties from voting, slashes non-revealer, mints TopArbitrator SBT (410ms)
+      √ F-02: resolves expired dispute with 0 commits via resolveExpiredDispute (279ms)
+      √ sends slash penalty to slashedTreasury when 0 arbiters reveal before resolveExpiredDispute (482ms)
+      √ splits slash penalty evenly among 3 revealers and sends dust remainder to slashedTreasury (705ms)
     F-10: Pause Allows Exit Flows
-      √ blocks new listings when paused, but still allows confirmReceipt & withdraw (412ms)
+      √ blocks new listings when paused, but still allows confirmReceipt & withdraw (178ms)
     Comprehensive Edge-Case & Revert Coverage (All Contracts)
-      √ covers AssetPassportNFT updateDocumentHash, setUser guards, pause/unpause, and beneficialOwnerOf (274ms)
-      √ covers AssetAttestationRegistry verifier management, revoke, and review validation reverts (877ms)
-      √ covers ReputationSBT ERC-5192 locked(), supportsInterface(), and MINTER_ROLE guard (429ms)
-      √ covers DisputeResolution staking guards, reveal mismatch, zero-address & pagination (581ms)
-      √ covers AssetMarketplaceEscrow cancel, auction zero-bid finalize, validation reverts & MockUSDC limit (541ms)
+      √ covers AssetPassportNFT updateDocumentHash, setUser guards, pause/unpause, and beneficialOwnerOf (135ms)
+      √ covers AssetAttestationRegistry verifier management, revoke, and review validation reverts (653ms)
+      √ covers ReputationSBT ERC-5192 locked(), supportsInterface(), and MINTER_ROLE guard (274ms)
+      √ covers DisputeResolution staking guards, reveal mismatch, zero-address & pagination (684ms)
+      √ covers AssetMarketplaceEscrow cancel, auction zero-bid finalize, validation reverts & MockUSDC limit (762ms)
 
 
-  24 passing (2m)
+  26 passing (2m)

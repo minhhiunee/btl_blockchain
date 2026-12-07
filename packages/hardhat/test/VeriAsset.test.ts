@@ -370,10 +370,17 @@ describe("VeriAsset Platform (Hardened Audit Suite)", function () {
       await time.increase(ONE_DAY + 1);
 
       const stakeBefore = await disputeCourt.arbiterStake(arbiter3.address);
+      const arb1StakeBefore = await disputeCourt.arbiterStake(arbiter1.address);
+      const arb2StakeBefore = await disputeCourt.arbiterStake(arbiter2.address);
       await disputeCourt.finalizeDispute(disputeId);
       const stakeAfter = await disputeCourt.arbiterStake(arbiter3.address);
+      const arb1StakeAfter = await disputeCourt.arbiterStake(arbiter1.address);
+      const arb2StakeAfter = await disputeCourt.arbiterStake(arbiter2.address);
 
       expect(stakeBefore - stakeAfter).to.equal(ethers.parseEther("0.01")); // Slashed!
+      expect(arb1StakeAfter - arb1StakeBefore).to.equal(ethers.parseEther("0.005")); // Rewarded from slash!
+      expect(arb2StakeAfter - arb2StakeBefore).to.equal(ethers.parseEther("0.005")); // Rewarded from slash!
+      expect(await disputeCourt.slashedTreasury()).to.equal(0n);
       // Median of [6000, 7000] = 6500 bps -> Buyer gets 0.65 ETH
       expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(ethers.parseEther("0.65"));
       expect(await sbt.hasBadge(arbiter1.address, 2)).to.be.true; // TopArbitrator SBT minted!
@@ -391,6 +398,84 @@ describe("VeriAsset Platform (Hardened Audit Suite)", function () {
       await disputeCourt.resolveExpiredDispute(1);
       expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(price);
       expect(await assetNFT.ownerOf(1)).to.equal(seller.address);
+    });
+
+    it("sends slash penalty to slashedTreasury when 0 arbiters reveal before resolveExpiredDispute", async () => {
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      const price = ethers.parseEther("1.0");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: price });
+      await marketplace.connect(buyer).openDispute(1, "ipfs://nobody-reveals");
+
+      const salt1 = ethers.id("no-reveal-s1");
+      const c1 = ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [5000, salt1, arbiter1.address]);
+      await disputeCourt.connect(arbiter1).commitVote(1, c1);
+
+      await time.increase(ONE_DAY + 1);
+      await disputeCourt.advanceToReveal(1);
+      await time.increase(ONE_DAY + 1);
+
+      const arb1Before = await disputeCourt.arbiterStake(arbiter1.address);
+      await disputeCourt.resolveExpiredDispute(1);
+      const arb1After = await disputeCourt.arbiterStake(arbiter1.address);
+
+      expect(arb1Before - arb1After).to.equal(ethers.parseEther("0.01"));
+      expect(await disputeCourt.slashedTreasury()).to.equal(ethers.parseEther("0.01"));
+      expect(await marketplace.pendingWithdrawals(buyer.address)).to.equal(price);
+    });
+
+    it("splits slash penalty evenly among 3 revealers and sends dust remainder to slashedTreasury", async () => {
+      const [, , , , , , , , arbiter4] = await ethers.getSigners();
+      await disputeCourt.connect(arbiter4).stakeAsArbiter({ value: ethers.parseEther("0.1") });
+
+      await assetNFT.connect(seller).mintAsset(SAMPLE_URI, 2, DOC_HASH, 0);
+      await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
+      const price = ethers.parseEther("1.0");
+      await marketplace.connect(seller).listAssetForSale(1, price, ONE_DAY);
+      await marketplace.connect(buyer).fundPurchase(1, { value: price });
+      await marketplace.connect(buyer).openDispute(1, "ipfs://dust-split");
+
+      const s1 = ethers.id("dust-s1");
+      const s2 = ethers.id("dust-s2");
+      const s3 = ethers.id("dust-s3");
+      const s4 = ethers.id("dust-s4");
+      await disputeCourt
+        .connect(arbiter1)
+        .commitVote(1, ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [4000, s1, arbiter1.address]));
+      await disputeCourt
+        .connect(arbiter2)
+        .commitVote(1, ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [6000, s2, arbiter2.address]));
+      await disputeCourt
+        .connect(arbiter3)
+        .commitVote(1, ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [8000, s3, arbiter3.address]));
+      await disputeCourt
+        .connect(arbiter4)
+        .commitVote(1, ethers.solidityPackedKeccak256(["uint16", "bytes32", "address"], [0, s4, arbiter4.address]));
+
+      await time.increase(ONE_DAY + 1);
+      await disputeCourt.advanceToReveal(1);
+
+      await disputeCourt.connect(arbiter1).revealVote(1, 4000, s1);
+      await disputeCourt.connect(arbiter2).revealVote(1, 6000, s2);
+      await disputeCourt.connect(arbiter3).revealVote(1, 8000, s3);
+      // arbiter4 fails to reveal
+      await time.increase(ONE_DAY + 1);
+
+      const arb1Before = await disputeCourt.arbiterStake(arbiter1.address);
+      const arb2Before = await disputeCourt.arbiterStake(arbiter2.address);
+      const arb3Before = await disputeCourt.arbiterStake(arbiter3.address);
+      const arb4Before = await disputeCourt.arbiterStake(arbiter4.address);
+
+      await disputeCourt.finalizeDispute(1);
+
+      const expectedShare = ethers.parseEther("0.01") / 3n; // 3333333333333333n wei
+      const expectedDust = ethers.parseEther("0.01") % 3n; // 1n wei
+      expect(arb4Before - (await disputeCourt.arbiterStake(arbiter4.address))).to.equal(ethers.parseEther("0.01"));
+      expect((await disputeCourt.arbiterStake(arbiter1.address)) - arb1Before).to.equal(expectedShare);
+      expect((await disputeCourt.arbiterStake(arbiter2.address)) - arb2Before).to.equal(expectedShare);
+      expect((await disputeCourt.arbiterStake(arbiter3.address)) - arb3Before).to.equal(expectedShare);
+      expect(await disputeCourt.slashedTreasury()).to.equal(expectedDust);
     });
   });
 

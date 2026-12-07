@@ -38,7 +38,7 @@ Mã nguồn nằm trong `packages/hardhat/contracts`.
 **Trọng tài Commit–Reveal**
 
 - Trọng tài đặt cọc tối thiểu `0.05 ETH`; bên mua và bên bán không được bỏ phiếu trong giao dịch của mình.
-- Commit và Reveal tuân theo thời hạn blockchain. Trọng tài không mở phiếu đúng hạn bị xử lý cọc, với mức phạt mặc định `0.01 ETH`.
+- Commit và Reveal tuân theo thời hạn blockchain. Trọng tài không mở phiếu đúng hạn bị phạt mặc định `0.01 ETH` từ tiền cọc; phần tiền phạt này được chia đều cho các trọng tài đã mở phiếu hợp lệ (hoặc chuyển về quỹ `slashedTreasury` nếu không có ai mở phiếu).
 - Phán quyết dùng trung vị của các phiếu hợp lệ và yêu cầu đủ quorum. Cấu hình demo yêu cầu 2 phiếu.
 - Khi hết hạn mà thiếu quorum, `resolveExpiredDispute` hoàn tiền ký quỹ cho người mua và trả NFT cho người bán.
 - Phiếu được lưu theo mạng, contract, ví và mã tranh chấp. Giao diện hỗ trợ tải bản sao JSON, nhập lại phần trăm/salt và khôi phục phiếu sau khi đối chiếu hash Commit onchain.
@@ -170,7 +170,7 @@ yarn security:check
 yarn workspace @se-2/hardhat hardhat coverage --network hardhat
 ```
 
-- **24 test contract** bao gồm bán ETH/VUSDC, royalty, hoàn tiền, thuê, đấu giá, trọng tài, xác thực hồ sơ, thay đổi chủ, Soulbound Token và các tình huống quá hạn.
+- **26 test contract** bao gồm bán ETH/VUSDC, royalty, hoàn tiền, thuê, đấu giá, trọng tài, xác thực hồ sơ, thay đổi chủ, Soulbound Token và các tình huống quá hạn.
 - Test bất biến thực hiện **150 lượt thử**, kiểm tra cân đối ETH/VUSDC sau từng lượt, phân biệt lỗi nghiệp vụ dự kiến và thống kê giao dịch thành công.
 - `security:check` đo kích thước runtime bytecode theo EIP-170. Sáu contract đáp ứng mức 24.576 byte; marketplace có kích thước 23.007 byte trong cấu hình kiểm tra.
 - Các bước kiểm tra frontend gồm TypeScript, lint và production build; kiểm tra HTTP bao gồm các trang, indexer và từ chối HTML giả ảnh.

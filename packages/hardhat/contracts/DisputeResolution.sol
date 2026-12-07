@@ -75,6 +75,7 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
     event ArbiterStaked(address indexed arbiter, uint256 addedAmount, uint256 totalStake);
     event ArbiterUnstaked(address indexed arbiter, uint256 amount, uint256 remainingStake);
     event ArbiterSlashed(uint256 indexed disputeId, address indexed arbiter, uint256 penalty);
+    event ArbiterRewarded(uint256 indexed disputeId, address indexed arbiter, uint256 reward);
     event DisputeCreated(
         uint256 indexed disputeId,
         uint256 indexed listingId,
@@ -388,6 +389,8 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
 
     function _slashNonRevealers(uint256 disputeId) internal {
         address[] storage committers = _disputeCommitters[disputeId];
+        uint256 totalSlashed = 0;
+
         for (uint256 i = 0; i < committers.length; i++) {
             address arb = committers[i];
             ArbiterVote storage v = _votes[disputeId][arb];
@@ -399,7 +402,7 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
                 uint256 penalty = slashPenalty > stake ? stake : slashPenalty;
                 if (penalty > 0) {
                     arbiterStake[arb] -= penalty;
-                    slashedTreasury += penalty;
+                    totalSlashed += penalty;
                     emit ArbiterSlashed(disputeId, arb, penalty);
                 }
                 if (arbiterStake[arb] < minArbiterStake && hasRole(ARBITER_ROLE, arb)) {
@@ -409,6 +412,29 @@ contract DisputeResolution is AccessControl, ReentrancyGuard {
                     }
                 }
             }
+        }
+
+        if (totalSlashed == 0) return;
+
+        address[] storage revealers = _disputeRevealers[disputeId];
+        uint256 revealerCount = revealers.length;
+        if (revealerCount == 0) {
+            slashedTreasury += totalSlashed;
+            return;
+        }
+
+        uint256 share = totalSlashed / revealerCount;
+        uint256 remainder = totalSlashed % revealerCount;
+
+        if (share > 0) {
+            for (uint256 i = 0; i < revealerCount; i++) {
+                address revealer = revealers[i];
+                arbiterStake[revealer] += share;
+                emit ArbiterRewarded(disputeId, revealer, share);
+            }
+        }
+        if (remainder > 0) {
+            slashedTreasury += remainder;
         }
     }
 
