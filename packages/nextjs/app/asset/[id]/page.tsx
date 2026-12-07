@@ -1199,6 +1199,13 @@ export default function AssetDetailPage() {
               {asset.documentHash}
             </div>
 
+            {asset.documentHash === "0x0000000000000000000000000000000000000000000000000000000000000000" && (
+              <div className="p-3 rounded-lg bg-warning/10 border border-warning/30 text-xs text-base-content">
+                Tài sản này chưa có mã băm hồ sơ hợp lệ (đang là 0x00...). Chủ sở hữu cần chọn file hồ sơ bên dưới và
+                cập nhật mã băm lên chuỗi trước khi xin chứng nhận xác thực.
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="form-control">
                 <label className="label py-1">
@@ -1228,7 +1235,7 @@ export default function AssetDetailPage() {
 
             {verifyFile && (
               <div
-                className={`p-4 rounded-lg border space-y-1 ${
+                className={`p-4 rounded-lg border space-y-2 ${
                   poeResult ? "bg-accent/10 border-accent" : "bg-error/10 border-error"
                 }`}
               >
@@ -1238,6 +1245,29 @@ export default function AssetDetailPage() {
                     : "Không khớp: Tài liệu này khác với hồ sơ gốc đã ghi trên chuỗi."}
                 </div>
                 <div className="text-xs font-mono break-all text-base-content/80">SHA-256: {computedHash}</div>
+                {address &&
+                  asset.owner.toLowerCase() === address.toLowerCase() &&
+                  computedHash &&
+                  computedHash !== "0x0000000000000000000000000000000000000000000000000000000000000000" &&
+                  computedHash !== asset.documentHash && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="btn btn-primary btn-sm"
+                      onClick={() =>
+                        void runTx(async () => {
+                          const tx = await writeNFT({
+                            functionName: "updateDocumentHash",
+                            args: [BigInt(tokenId), computedHash as `0x${string}`],
+                          });
+                          if (tx) setPoeResult(true);
+                          return tx;
+                        }, "Đã cập nhật mã băm SHA-256 hồ sơ lên chuỗi")
+                      }
+                    >
+                      Cập nhật mã băm hồ sơ lên chuỗi
+                    </button>
+                  )}
               </div>
             )}
           </div>

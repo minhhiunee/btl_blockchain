@@ -97,6 +97,10 @@ export default function CreateAssetPage() {
       notification.error("Nhập đầy đủ tên và mô tả tài sản");
       return;
     }
+    if (!docFile || docHashPreview === "0x0000000000000000000000000000000000000000000000000000000000000000") {
+      notification.error("Vui lòng chọn file hồ sơ pháp lý để tạo mã băm SHA-256");
+      return;
+    }
     if (!nftContract || !marketContract || !publicClient) {
       notification.error("Chưa tìm thấy hợp đồng trên mạng hiện tại");
       return;
@@ -347,10 +351,11 @@ export default function CreateAssetPage() {
               <div className="p-4 rounded-lg border border-dashed border-base-300 bg-base-200/50 space-y-2">
                 <label className="flex items-center gap-2 text-xs font-semibold">
                   <DocumentTextIcon className="h-4 w-4 text-accent" />
-                  <span>Hồ sơ pháp lý (băm SHA-256 cục bộ)</span>
+                  <span>Hồ sơ pháp lý (băm SHA-256 cục bộ) *</span>
                 </label>
                 <input
                   type="file"
+                  required
                   className="file-input file-input-bordered file-input-sm w-full"
                   onChange={handleDocChange}
                 />
@@ -362,7 +367,7 @@ export default function CreateAssetPage() {
                   onChange={e => handleSaltChange(e.target.value)}
                 />
                 <div className="text-[11px] font-mono break-all bg-base-100 p-2 rounded border border-base-300 text-base-content/75">
-                  {docHashPreview}
+                  {docFile ? docHashPreview : "Chưa chọn file hồ sơ (bắt buộc để xin chứng nhận xác thực)"}
                 </div>
               </div>
             </div>
