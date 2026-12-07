@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" fill="none">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="800" y2="520" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="accent1" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="520" fill="url(#bg1)"/>
+  <circle cx="680" cy="95" r="70" fill="#38BDF8" fill-opacity="0.14"/>
+  <circle cx="680" cy="95" r="42" fill="#38BDF8" fill-opacity="0.22"/>
+  <path d="M90 420 L90 220 L250 140 L410 220 L410 420 Z" fill="#1E293B" stroke="#38BDF8" stroke-width="3"/>
+  <path d="M410 420 L410 175 L560 110 L700 175 L700 420 Z" fill="#0F172A" stroke="#10B981" stroke-width="3"/>
+  <rect x="140" y="250" width="60" height="60" rx="6" fill="url(#accent1)" fill-opacity="0.85"/>
+  <rect x="230" y="250" width="60" height="60" rx="6" fill="url(#accent1)" fill-opacity="0.55"/>
+  <rect x="320" y="250" width="50" height="170" rx="6" fill="#334155"/>
+  <rect x="460" y="210" width="65" height="65" rx="6" fill="#38BDF8" fill-opacity="0.8"/>
+  <rect x="560" y="210" width="65" height="65" rx="6" fill="#10B981" fill-opacity="0.8"/>
+  <rect x="460" y="305" width="65" height="65" rx="6" fill="#38BDF8" fill-opacity="0.5"/>
+  <rect x="560" y="305" width="65" height="65" rx="6" fill="#10B981" fill-opacity="0.5"/>
+  <path d="M40 420 H760" stroke="#475569" stroke-width="4" stroke-linecap="round"/>
+  <rect x="56" y="48" width="220" height="36" rx="18" fill="#10B981" fill-opacity="0.2" stroke="#10B981"/>
+  <text x="166" y="71" fill="#A7F3D0" font-family="system-ui, sans-serif" font-size="14" font-weight="700" text-anchor="middle">ERC-4907 RENTABLE PASSPORT</text>
+</svg>

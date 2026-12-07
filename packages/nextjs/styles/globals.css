@@ -1,0 +1,57 @@
+@import "tailwindcss/base";
+@import "tailwindcss/components";
+@import "tailwindcss/utilities";
+
+:root,
+[data-theme] {
+  background: oklch(var(--b2));
+}
+
+body {
+  min-height: 100vh;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display), system-ui, sans-serif;
+  margin-bottom: 0.35rem;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+}
+
+.btn {
+  @apply shadow-none font-semibold transition-transform duration-100 active:scale-[0.98];
+}
+
+.btn:focus-visible,
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  @apply outline-2 outline-offset-2 outline-primary;
+}
+
+.registry-panel {
+  @apply bg-base-100 border border-base-300 rounded-xl;
+}
+
+.glass-card {
+  @apply bg-base-100 border border-base-300 rounded-xl;
+}
+
+.passport-grid {
+  background-image: radial-gradient(oklch(var(--bc) / 0.08) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" fill="none">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="800" y2="520" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#090D16"/>
+      <stop offset="1" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="car" x1="150" y1="220" x2="660" y2="360" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="520" fill="url(#bg2)"/>
+  <ellipse cx="400" cy="400" rx="290" ry="26" fill="#06B6D4" fill-opacity="0.22"/>
+  <path d="M135 335 C140 285 180 265 235 255 L320 198 C355 178 460 176 520 198 L610 255 C658 265 685 288 688 335 L685 362 H135 Z" fill="url(#car)"/>
+  <path d="M265 252 L332 206 C362 190 455 190 502 206 L568 252 Z" fill="#0F172A" fill-opacity="0.88"/>
+  <line x1="418" y1="194" x2="418" y2="252" stroke="#38BDF8" stroke-width="4"/>
+  <circle cx="242" cy="362" r="52" fill="#0F172A" stroke="#E2E8F0" stroke-width="8"/>
+  <circle cx="242" cy="362" r="22" fill="#38BDF8"/>
+  <circle cx="578" cy="362" r="52" fill="#0F172A" stroke="#E2E8F0" stroke-width="8"/>
+  <circle cx="578" cy="362" r="22" fill="#38BDF8"/>
+  <rect x="148" y="295" width="38" height="14" rx="7" fill="#FEF08A"/>
+  <rect x="635" y="295" width="42" height="14" rx="7" fill="#FB7185"/>
+  <rect x="56" y="48" width="248" height="36" rx="18" fill="#6366F1" fill-opacity="0.25" stroke="#818CF8"/>
+  <text x="180" y="71" fill="#E0E7FF" font-family="system-ui, sans-serif" font-size="14" font-weight="700" text-anchor="middle">VERIFIED ODO &amp; ESCROW SALE</text>
+</svg>
