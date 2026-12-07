@@ -137,9 +137,10 @@ describe("VeriAsset Platform", function () {
 
       expect(await sbt.locked(1)).to.be.true;
 
-      await expect(
-        sbt.connect(seller).transferFrom(seller.address, buyer.address, 1),
-      ).to.be.revertedWithCustomError(sbt, "SoulboundNonTransferable");
+      await expect(sbt.connect(seller).transferFrom(seller.address, buyer.address, 1)).to.be.revertedWithCustomError(
+        sbt,
+        "SoulboundNonTransferable",
+      );
     });
   });
 
@@ -334,9 +335,9 @@ describe("VeriAsset Platform", function () {
 
       await marketplace.connect(admin).pause();
       await assetNFT.connect(seller).approve(await marketplace.getAddress(), 1);
-      await expect(
-        marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), 3600),
-      ).to.be.revertedWith("Pausable: paused");
+      await expect(marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), 3600)).to.be.revertedWith(
+        "Pausable: paused",
+      );
 
       await marketplace.connect(admin).unpause();
       await marketplace.connect(seller).listAssetForSale(1, ethers.parseEther("1"), 3600);

@@ -4,23 +4,19 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { decodeEventLog, parseEther } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
-import {
-  CheckCircleIcon,
-  DocumentTextIcon,
-  PhotoIcon,
-  ShieldCheckIcon,
-  SparklesIcon,
-} from "@heroicons/react/24/outline";
+import { CheckCircleIcon, DocumentTextIcon, MapPinIcon, PhotoIcon, ShieldCheckIcon } from "@heroicons/react/24/outline";
 import { useDeployedContractInfo, useScaffoldWriteContract } from "~~/hooks/scaffold-eth";
 import { useTargetNetwork } from "~~/hooks/scaffold-eth/useTargetNetwork";
+import { useVeriAssetData } from "~~/hooks/useVeriAssetData";
 import { notification } from "~~/utils/scaffold-eth";
-import { ASSET_CATEGORIES, AssetCategoryId, sha256Hex } from "~~/utils/veriasset";
+import { ASSET_CATEGORIES, AssetCategoryId, MODE_LABELS, sha256Hex } from "~~/utils/veriasset";
 
 export default function CreateAssetPage() {
   const router = useRouter();
   const { address } = useAccount();
   const { targetNetwork } = useTargetNetwork();
   const publicClient = usePublicClient({ chainId: targetNetwork.id });
+  const { refetchAll } = useVeriAssetData();
 
   const { data: nftContract } = useDeployedContractInfo("AssetPassportNFT");
   const { data: marketContract } = useDeployedContractInfo("AssetMarketplaceEscrow");
@@ -42,9 +38,8 @@ export default function CreateAssetPage() {
     "0x0000000000000000000000000000000000000000000000000000000000000000",
   );
 
-  // Listing options
   const [listImmediately, setListImmediately] = useState(true);
-  const [mode, setMode] = useState<0 | 1 | 2>(0); // 0=Sale, 1=Rent, 2=Auction
+  const [mode, setMode] = useState<0 | 1 | 2>(0);
   const [priceEth, setPriceEth] = useState("0.5");
   const [depositEth, setDepositEth] = useState("0.2");
   const [durationDays, setDurationDays] = useState("7");
@@ -56,6 +51,15 @@ export default function CreateAssetPage() {
     () => ASSET_CATEGORIES.find(c => c.id === category) || ASSET_CATEGORIES[0],
     [category],
   );
+
+  const fallbackImg =
+    category === 0
+      ? "/demo/realestate.svg"
+      : category === 1
+        ? "/demo/vehicle.svg"
+        : category === 3
+          ? "/demo/luxury.svg"
+          : "/demo/electronics.svg";
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -75,33 +79,24 @@ export default function CreateAssetPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!address) {
-      notification.error("Vui lòng kết nối ví trước khi tạo tài sản");
+      notification.error("Kết nối ví trước khi cấp hộ chiếu tài sản");
       return;
     }
     if (!name.trim() || !description.trim()) {
-      notification.error("Vui lòng nhập đầy đủ tên và mô tả tài sản");
+      notification.error("Nhập đầy đủ tên và mô tả tài sản");
       return;
     }
     if (!nftContract || !marketContract || !publicClient) {
-      notification.error("Chưa tìm thấy Smart Contract trên mạng hiện tại");
+      notification.error("Chưa tìm thấy hợp đồng trên mạng hiện tại");
       return;
     }
 
     setSubmitting(true);
     try {
-      // 1. Upload image + metadata
-      setStepStatus("Đang tải ảnh & tạo metadata (IPFS / Local)...");
+      setStepStatus("Đang tạo metadata...");
       const fd = new FormData();
       if (imageFile) fd.append("image", imageFile);
       if (docFile) fd.append("document", docFile);
-      const fallbackImg =
-        category === 0
-          ? "/demo/realestate.svg"
-          : category === 1
-            ? "/demo/vehicle.svg"
-            : category === 3
-              ? "/demo/luxury.svg"
-              : "/demo/electronics.svg";
 
       fd.append(
         "metadata",
@@ -115,14 +110,13 @@ export default function CreateAssetPage() {
       );
 
       const uploadRes = await fetch("/api/upload", { method: "POST", body: fd });
-      if (!uploadRes.ok) throw new Error("Upload thất bại");
+      if (!uploadRes.ok) throw new Error("Tải tệp thất bại");
       const { tokenURI, documentHash } = await uploadRes.json();
 
       const finalDocHash = (docFile ? documentHash : docHashPreview) as `0x${string}`;
       const royaltyBps = BigInt(Math.min(1000, Math.max(0, Math.round(Number(royaltyPercent || 0) * 100))));
 
-      // 2. Mint AssetPassportNFT
-      setStepStatus("Bước 1/3: Đang mint Hộ chiếu NFT (ERC-721)...");
+      setStepStatus("Bước 1/3: Đang mint Hộ chiếu NFT...");
       const mintTxHash = await writeNFT({
         functionName: "mintAsset",
         args: [tokenURI, category, finalDocHash, royaltyBps],
@@ -139,11 +133,11 @@ export default function CreateAssetPage() {
             topics: log.topics,
           });
           if (decoded.eventName === "AssetMinted") {
-            mintedTokenId = (decoded.args as any).tokenId as bigint;
+            mintedTokenId = (decoded.args as { tokenId: bigint }).tokenId;
             break;
           }
         } catch {
-          // ignore non-matching logs
+          // ignore unrelated logs
         }
       }
 
@@ -156,17 +150,16 @@ export default function CreateAssetPage() {
         mintedTokenId = total as bigint;
       }
 
-      // 3. Approve & List if selected
       if (listImmediately && mintedTokenId) {
-        setStepStatus("Bước 2/3: Ủy quyền NFT cho hợp đồng Smart Escrow...");
+        setStepStatus("Bước 2/3: Đang ủy quyền cho Smart Escrow...");
         const approveHash = await writeNFT({
           functionName: "approve",
           args: [marketContract.address, mintedTokenId],
         });
-        if (!approveHash) throw new Error("Giao dịch approve bị hủy");
+        if (!approveHash) throw new Error("Giao dịch ủy quyền bị hủy");
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
 
-        setStepStatus("Bước 3/3: Đang niêm yết tài sản lên Chợ Onchain...");
+        setStepStatus("Bước 3/3: Đang niêm yết lên Chợ...");
         const priceWei = parseEther(priceEth || "0.1");
         const daysNum = Math.max(1, Number(durationDays || 7));
 
@@ -194,11 +187,12 @@ export default function CreateAssetPage() {
         }
       }
 
-      notification.success(`Đã tạo Hộ chiếu NFT #${mintedTokenId} thành công!`);
+      await refetchAll();
+      notification.success(`Đã cấp Hộ chiếu NFT #${mintedTokenId}`);
       router.push(`/asset/${mintedTokenId}`);
     } catch (err: any) {
       console.error(err);
-      notification.error(err?.shortMessage || err?.message || "Có lỗi xảy ra khi tạo tài sản");
+      notification.error(err?.shortMessage || err?.message || "Không thể tạo tài sản");
     } finally {
       setSubmitting(false);
       setStepStatus("");
@@ -206,301 +200,349 @@ export default function CreateAssetPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 py-10 space-y-8">
-      <div>
-        <div className="inline-flex items-center gap-2 text-xs font-semibold text-primary mb-2">
-          <SparklesIcon className="h-4 w-4" />
-          <span>Mint Asset Passport (ERC-721 + ERC-4907 + ERC-2981)</span>
-        </div>
-        <h1 className="text-3xl font-extrabold tracking-tight">Cấp Hộ chiếu số &amp; Niêm yết tài sản</h1>
-        <p className="text-sm opacity-75 m-0">
-          Form thông minh tự động thay đổi thuộc tính theo danh mục. Hồ sơ pháp lý được băm SHA-256 trên thiết bị của
-          bạn và chỉ lưu mã băm lên blockchain để bảo mật dữ liệu cá nhân.
+    <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <div className="border-b border-base-300 pb-5">
+        <h1 className="font-display text-3xl font-extrabold tracking-tight m-0">Cấp Hộ chiếu &amp; Niêm yết tài sản</h1>
+        <p className="text-sm text-base-content/70 m-0 mt-1 max-w-2xl">
+          Thuộc tính tự điều chỉnh theo ngành hàng. Hồ sơ pháp lý được băm SHA-256 ngay trên trình duyệt để chỉ lưu mã
+          băm lên chuỗi.
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Category Selection */}
-        <div className="glass-card p-6 space-y-4">
-          <h2 className="text-lg font-bold">1. Chọn danh mục tài sản</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {ASSET_CATEGORIES.map(cat => (
-              <button
-                type="button"
-                key={cat.id}
-                onClick={() => {
-                  setCategory(cat.id);
-                  setAttributes({});
-                  if (!cat.supportsRent && mode === 1) setMode(0);
-                }}
-                className={`p-3.5 rounded-xl border text-left transition-all ${
-                  category === cat.id
-                    ? "border-primary bg-primary/10 ring-2 ring-primary/30"
-                    : "border-base-300 bg-base-100 hover:border-primary/40"
-                }`}
-              >
-                <div className="font-bold text-sm">{cat.name}</div>
-                <div className="text-[11px] opacity-60 mt-0.5">{cat.verifierExample}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Basic Info & Dynamic Attributes */}
-        <div className="glass-card p-6 space-y-5">
-          <h2 className="text-lg font-bold">2. Thông tin hộ chiếu &amp; thuộc tính ({selectedCatConfig.name})</h2>
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div className="form-control">
-              <label className="label">
-                <span className="label-text font-semibold">Tên tài sản *</span>
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="VD: Căn hộ Vinhomes / Honda SH 160i..."
-                className="input input-bordered rounded-xl"
-                value={name}
-                onChange={e => setName(e.target.value)}
-              />
-            </div>
-
-            <div className="form-control">
-              <label className="label">
-                <span className="label-text font-semibold">Khu vực / Địa điểm</span>
-              </label>
-              <input
-                type="text"
-                placeholder="VD: Quận 1, TP. Hồ Chí Minh"
-                className="input input-bordered rounded-xl"
-                value={location}
-                onChange={e => setLocation(e.target.value)}
-              />
+      <div className="grid lg:grid-cols-12 gap-8 items-start">
+        {/* Form Left */}
+        <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-6">
+          <div className="registry-panel p-5 sm:p-6 space-y-4">
+            <h2 className="font-display text-lg font-bold m-0">1. Danh mục tài sản</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {ASSET_CATEGORIES.map(cat => (
+                <button
+                  type="button"
+                  key={cat.id}
+                  onClick={() => {
+                    setCategory(cat.id);
+                    setAttributes({});
+                    if (!cat.supportsRent && mode === 1) setMode(0);
+                  }}
+                  className={`p-3 rounded-lg border text-left transition-colors active:scale-[0.98] ${
+                    category === cat.id
+                      ? "border-primary bg-primary/8"
+                      : "border-base-300 bg-base-100 hover:border-primary/40"
+                  }`}
+                >
+                  <div className="font-bold text-sm">{cat.name}</div>
+                  <div className="text-[11px] text-base-content/60 mt-0.5 truncate">{cat.verifierExample}</div>
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="form-control">
-            <label className="label">
-              <span className="label-text font-semibold">Mô tả chi tiết *</span>
-            </label>
-            <textarea
-              required
-              rows={3}
-              placeholder="Mô tả tình trạng, nguồn gốc, điều kiện giao dịch..."
-              className="textarea textarea-bordered rounded-xl"
-              value={description}
-              onChange={e => setDescription(e.target.value)}
-            />
-          </div>
+          <div className="registry-panel p-5 sm:p-6 space-y-5">
+            <h2 className="font-display text-lg font-bold m-0">2. Thông tin hộ chiếu ({selectedCatConfig.name})</h2>
 
-          {/* Dynamic Category Attributes */}
-          <div className="grid sm:grid-cols-3 gap-4 pt-2">
-            {selectedCatConfig.attributeFields.map(field => (
-              <div key={field.key} className="form-control">
-                <label className="label">
-                  <span className="label-text text-xs font-semibold">{field.label}</span>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div className="form-control">
+                <label className="label py-1">
+                  <span className="label-text font-semibold">Tên tài sản *</span>
                 </label>
                 <input
                   type="text"
-                  placeholder={field.placeholder}
-                  className="input input-bordered input-sm rounded-xl"
-                  value={attributes[field.key] || ""}
-                  onChange={e => setAttributes(prev => ({ ...prev, [field.key]: e.target.value }))}
+                  required
+                  placeholder="VD: Căn hộ Vinhomes / Xe VinFast VF 8..."
+                  className="input input-bordered text-sm"
+                  value={name}
+                  onChange={e => setName(e.target.value)}
                 />
               </div>
-            ))}
-          </div>
 
-          {/* Image & Legal Document Hash */}
-          <div className="grid sm:grid-cols-2 gap-4 pt-2">
-            <div className="p-4 rounded-xl border border-dashed border-base-300 bg-base-200/50 space-y-2">
-              <label className="flex items-center gap-2 text-sm font-semibold cursor-pointer">
-                <PhotoIcon className="h-5 w-5 text-primary" />
-                <span>Ảnh minh họa tài sản</span>
-              </label>
-              <input
-                type="file"
-                accept="image/*"
-                className="file-input file-input-bordered file-input-sm w-full"
-                onChange={handleImageChange}
-              />
-              {imagePreview ? (
-                <img src={imagePreview} alt="Preview" className="h-32 w-full object-cover rounded-lg mt-2" />
-              ) : (
-                <p className="text-[11px] opacity-60 m-0">Nếu bỏ trống sẽ dùng ảnh minh họa mặc định theo danh mục.</p>
-              )}
-            </div>
-
-            <div className="p-4 rounded-xl border border-dashed border-base-300 bg-base-200/50 space-y-2">
-              <label className="flex items-center gap-2 text-sm font-semibold">
-                <DocumentTextIcon className="h-5 w-5 text-accent" />
-                <span>Giấy tờ chứng minh (SHA-256)</span>
-              </label>
-              <input
-                type="file"
-                className="file-input file-input-bordered file-input-sm w-full"
-                onChange={handleDocChange}
-              />
-              <div className="text-[11px] font-mono break-all bg-base-100 p-2 rounded-lg border border-base-300">
-                <span className="opacity-60 block">Hash lưu Onchain (không lộ file gốc):</span>
-                {docHashPreview}
+              <div className="form-control">
+                <label className="label py-1">
+                  <span className="label-text font-semibold">Địa điểm / Khu vực</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="VD: Quận 1, TP. Hồ Chí Minh"
+                  className="input input-bordered text-sm"
+                  value={location}
+                  onChange={e => setLocation(e.target.value)}
+                />
               </div>
             </div>
-          </div>
 
-          <div className="form-control max-w-xs">
-            <label className="label">
-              <span className="label-text font-semibold">Bản quyền bán lại ERC-2981 (0 – 10%)</span>
-            </label>
-            <input
-              type="number"
-              min="0"
-              max="10"
-              step="0.5"
-              className="input input-bordered input-sm rounded-xl"
-              value={royaltyPercent}
-              onChange={e => setRoyaltyPercent(e.target.value)}
-            />
-          </div>
-        </div>
-
-        {/* Listing Mode */}
-        <div className="glass-card p-6 space-y-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold m-0">3. Hình thức giao dịch trên Chợ</h2>
-            <label className="cursor-pointer flex items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                className="toggle toggle-primary toggle-sm"
-                checked={listImmediately}
-                onChange={e => setListImmediately(e.target.checked)}
+            <div className="form-control">
+              <label className="label py-1">
+                <span className="label-text font-semibold">Mô tả chi tiết *</span>
+              </label>
+              <textarea
+                required
+                rows={3}
+                placeholder="Tình trạng sử dụng, xuất xứ, điều kiện bàn giao..."
+                className="textarea textarea-bordered text-sm"
+                value={description}
+                onChange={e => setDescription(e.target.value)}
               />
-              <span>Niêm yết ngay sau khi Mint</span>
-            </label>
-          </div>
+            </div>
 
-          {listImmediately && (
-            <>
-              <div className="grid sm:grid-cols-3 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setMode(0)}
-                  className={`p-3.5 rounded-xl border text-left ${
-                    mode === 0 ? "border-primary bg-primary/10 ring-2 ring-primary/30" : "border-base-300"
-                  }`}
-                >
-                  <div className="font-bold text-sm">Bán qua Ký quỹ</div>
-                  <div className="text-[11px] opacity-65">Tiền khóa trong Escrow đến khi giao nhận</div>
-                </button>
-                <button
-                  type="button"
-                  disabled={!selectedCatConfig.supportsRent}
-                  onClick={() => setMode(1)}
-                  className={`p-3.5 rounded-xl border text-left ${
-                    !selectedCatConfig.supportsRent ? "opacity-40 cursor-not-allowed" : ""
-                  } ${mode === 1 ? "border-accent bg-accent/10 ring-2 ring-accent/30" : "border-base-300"}`}
-                >
-                  <div className="font-bold text-sm">Cho thuê (ERC-4907)</div>
-                  <div className="text-[11px] opacity-65">
-                    {selectedCatConfig.supportsRent
-                      ? "Cấp quyền sử dụng có thời hạn + tiền cọc"
-                      : "Danh mục này không hỗ trợ cho thuê"}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode(2)}
-                  className={`p-3.5 rounded-xl border text-left ${
-                    mode === 2 ? "border-warning bg-warning/10 ring-2 ring-warning/30" : "border-base-300"
-                  }`}
-                >
-                  <div className="font-bold text-sm">Đấu giá Onchain</div>
-                  <div className="text-[11px] opacity-65">Đấu giá công khai từ giá khởi điểm</div>
-                </button>
-              </div>
-
-              <div className="grid sm:grid-cols-3 gap-4">
-                <div className="form-control">
-                  <label className="label">
-                    <span className="label-text font-semibold">
-                      {mode === 1 ? "Giá thuê / ngày (ETH)" : mode === 2 ? "Giá khởi điểm (ETH)" : "Giá bán (ETH)"}
-                    </span>
+            <div className="grid sm:grid-cols-3 gap-3">
+              {selectedCatConfig.attributeFields.map(field => (
+                <div key={field.key} className="form-control">
+                  <label className="label py-1">
+                    <span className="label-text text-xs font-semibold">{field.label}</span>
                   </label>
                   <input
-                    type="number"
-                    step="0.001"
-                    min="0.001"
-                    required
-                    className="input input-bordered rounded-xl"
-                    value={priceEth}
-                    onChange={e => setPriceEth(e.target.value)}
+                    type="text"
+                    placeholder={field.placeholder}
+                    className="input input-bordered input-sm"
+                    value={attributes[field.key] || ""}
+                    onChange={e => setAttributes(prev => ({ ...prev, [field.key]: e.target.value }))}
                   />
                 </div>
+              ))}
+            </div>
 
-                {mode === 1 && (
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div className="p-4 rounded-lg border border-dashed border-base-300 bg-base-200/50 space-y-2">
+                <label className="flex items-center gap-2 text-xs font-semibold">
+                  <PhotoIcon className="h-4 w-4 text-primary" />
+                  <span>Ảnh đại diện tài sản</span>
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="file-input file-input-bordered file-input-sm w-full"
+                  onChange={handleImageChange}
+                />
+                <p className="text-[11px] text-base-content/60 m-0">
+                  Mặc định dùng ảnh minh họa theo danh mục nếu bỏ trống.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-lg border border-dashed border-base-300 bg-base-200/50 space-y-2">
+                <label className="flex items-center gap-2 text-xs font-semibold">
+                  <DocumentTextIcon className="h-4 w-4 text-accent" />
+                  <span>Hồ sơ pháp lý (băm SHA-256)</span>
+                </label>
+                <input
+                  type="file"
+                  className="file-input file-input-bordered file-input-sm w-full"
+                  onChange={handleDocChange}
+                />
+                <div className="text-[11px] font-mono break-all bg-base-100 p-2 rounded border border-base-300 text-base-content/75">
+                  {docHashPreview}
+                </div>
+              </div>
+            </div>
+
+            <div className="form-control max-w-xs">
+              <label className="label py-1">
+                <span className="label-text text-xs font-semibold">Bản quyền bán lại ERC-2981 (0 – 10%)</span>
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="10"
+                step="0.5"
+                className="input input-bordered input-sm tabular-nums"
+                value={royaltyPercent}
+                onChange={e => setRoyaltyPercent(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="registry-panel p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold m-0">3. Hình thức giao dịch</h2>
+              <label className="cursor-pointer flex items-center gap-2 text-sm font-medium select-none">
+                <input
+                  type="checkbox"
+                  className="toggle toggle-primary toggle-sm"
+                  checked={listImmediately}
+                  onChange={e => setListImmediately(e.target.checked)}
+                />
+                <span>Niêm yết ngay sau khi mint</span>
+              </label>
+            </div>
+
+            {listImmediately && (
+              <>
+                <div className="grid sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setMode(0)}
+                    className={`p-3 rounded-lg border text-left transition-colors ${
+                      mode === 0 ? "border-primary bg-primary/8" : "border-base-300"
+                    }`}
+                  >
+                    <div className="font-bold text-sm">Bán qua Ký quỹ</div>
+                    <div className="text-[11px] text-base-content/65">Khóa ETH trong Escrow</div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!selectedCatConfig.supportsRent}
+                    onClick={() => setMode(1)}
+                    className={`p-3 rounded-lg border text-left transition-colors ${
+                      !selectedCatConfig.supportsRent ? "opacity-40 cursor-not-allowed" : ""
+                    } ${mode === 1 ? "border-accent bg-accent/10" : "border-base-300"}`}
+                  >
+                    <div className="font-bold text-sm">Cho thuê (ERC-4907)</div>
+                    <div className="text-[11px] text-base-content/65">
+                      {selectedCatConfig.supportsRent ? "Cấp quyền sử dụng + cọc" : "Không hỗ trợ danh mục này"}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode(2)}
+                    className={`p-3 rounded-lg border text-left transition-colors ${
+                      mode === 2 ? "border-warning bg-warning/10" : "border-base-300"
+                    }`}
+                  >
+                    <div className="font-bold text-sm">Đấu giá Onchain</div>
+                    <div className="text-[11px] text-base-content/65">Đấu giá công khai</div>
+                  </button>
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-4">
                   <div className="form-control">
-                    <label className="label">
-                      <span className="label-text font-semibold">Tiền cọc bảo đảm (ETH)</span>
+                    <label className="label py-1">
+                      <span className="label-text text-xs font-semibold">
+                        {mode === 1 ? "Giá thuê / ngày (ETH)" : mode === 2 ? "Giá khởi điểm (ETH)" : "Giá bán (ETH)"}
+                      </span>
                     </label>
                     <input
                       type="number"
                       step="0.001"
-                      min="0"
+                      min="0.001"
                       required
-                      className="input input-bordered rounded-xl"
-                      value={depositEth}
-                      onChange={e => setDepositEth(e.target.value)}
+                      className="input input-bordered input-sm tabular-nums"
+                      value={priceEth}
+                      onChange={e => setPriceEth(e.target.value)}
                     />
                   </div>
-                )}
 
-                <div className="form-control">
-                  <label className="label">
-                    <span className="label-text font-semibold">
-                      {mode === 1
-                        ? "Số ngày thuê tối đa"
-                        : mode === 2
-                          ? "Thời hạn đấu giá (ngày)"
-                          : "Thời hạn ký quỹ (ngày)"}
-                    </span>
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="365"
-                    required
-                    className="input input-bordered rounded-xl"
-                    value={durationDays}
-                    onChange={e => setDurationDays(e.target.value)}
-                  />
+                  {mode === 1 && (
+                    <div className="form-control">
+                      <label className="label py-1">
+                        <span className="label-text text-xs font-semibold">Tiền cọc (ETH)</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="0.001"
+                        min="0"
+                        required
+                        className="input input-bordered input-sm tabular-nums"
+                        value={depositEth}
+                        onChange={e => setDepositEth(e.target.value)}
+                      />
+                    </div>
+                  )}
+
+                  <div className="form-control">
+                    <label className="label py-1">
+                      <span className="label-text text-xs font-semibold">
+                        {mode === 1
+                          ? "Số ngày thuê tối đa"
+                          : mode === 2
+                            ? "Thời hạn đấu giá (ngày)"
+                            : "Hạn ký quỹ (ngày)"}
+                      </span>
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="365"
+                      required
+                      className="input input-bordered input-sm tabular-nums"
+                      value={durationDays}
+                      onChange={e => setDurationDays(e.target.value)}
+                    />
+                  </div>
                 </div>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Submit */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
-          <div className="flex items-center gap-2 text-xs opacity-70">
-            <ShieldCheckIcon className="h-4 w-4 text-success shrink-0" />
-            <span>Mọi giao dịch đều thực thi minh bạch trên Smart Contract</span>
-          </div>
-
-          <button type="submit" disabled={submitting} className="btn btn-primary btn-lg rounded-xl w-full sm:w-auto">
-            {submitting ? (
-              <>
-                <span className="loading loading-spinner loading-sm" />
-                <span>{stepStatus || "Đang xử lý..."}</span>
-              </>
-            ) : (
-              <>
-                <CheckCircleIcon className="h-5 w-5" />
-                <span>{listImmediately ? "Mint Hộ chiếu & Niêm yết" : "Mint Hộ chiếu NFT"}</span>
               </>
             )}
-          </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-2 text-xs text-base-content/70">
+              <ShieldCheckIcon className="h-4 w-4 text-accent shrink-0" />
+              <span>Thực thi trực tiếp trên Smart Contract</span>
+            </div>
+
+            <button type="submit" disabled={submitting} className="btn btn-primary btn-lg w-full sm:w-auto gap-2">
+              {submitting ? (
+                <>
+                  <span className="loading loading-spinner loading-sm" />
+                  <span>{stepStatus || "Đang xử lý..."}</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircleIcon className="h-5 w-5" />
+                  <span>{listImmediately ? "Cấp hộ chiếu & niêm yết" : "Cấp hộ chiếu NFT"}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+
+        {/* Live Passport Preview Right */}
+        <div className="lg:col-span-5 lg:sticky lg:top-24">
+          <div className="registry-panel passport-grid p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-base-300 pb-3">
+              <span className="text-xs font-semibold text-base-content/70">Xem trước Hộ chiếu tài sản</span>
+              <span className="font-mono text-xs text-base-content/60">VPASS (Draft)</span>
+            </div>
+
+            <div className="aspect-[16/10] rounded-lg overflow-hidden border border-base-300 bg-base-200">
+              <img src={imagePreview || fallbackImg} alt="Xem trước" className="w-full h-full object-cover" />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="badge badge-sm bg-base-200 border-base-300 font-semibold">
+                  {selectedCatConfig.name}
+                </span>
+                {listImmediately && (
+                  <span className="badge badge-sm bg-neutral text-neutral-content">{MODE_LABELS[mode].label}</span>
+                )}
+              </div>
+
+              <h3 className="font-display text-xl font-bold m-0">{name.trim() || "Tên tài sản sẽ hiển thị ở đây"}</h3>
+
+              {location.trim() && (
+                <p className="text-xs text-base-content/65 flex items-center gap-1 m-0">
+                  <MapPinIcon className="h-3.5 w-3.5" />
+                  {location}
+                </p>
+              )}
+
+              <p className="text-sm text-base-content/75 m-0 line-clamp-3">
+                {description.trim() || "Mô tả chi tiết về nguồn gốc, tình trạng và điều kiện giao dịch."}
+              </p>
+            </div>
+
+            {Object.entries(attributes).filter(([, v]) => v.trim()).length > 0 && (
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                {Object.entries(attributes)
+                  .filter(([, v]) => v.trim())
+                  .map(([k, v]) => (
+                    <div key={k} className="px-2.5 py-1.5 rounded-lg bg-base-100 border border-base-300 text-xs">
+                      <span className="text-base-content/60 block">{k}</span>
+                      <span className="font-semibold">{v}</span>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-base-300 flex items-center justify-between text-xs">
+              <span className="text-base-content/65">
+                {listImmediately ? (mode === 1 ? "Giá thuê / ngày" : "Giá niêm yết") : "Chưa niêm yết"}
+              </span>
+              {listImmediately && (
+                <span className="font-display text-lg font-bold text-primary tabular-nums">{priceEth || "0"} ETH</span>
+              )}
+            </div>
+          </div>
         </div>
-      </form>
+      </div>
     </div>
   );
 }

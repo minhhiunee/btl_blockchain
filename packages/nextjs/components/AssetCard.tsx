@@ -87,11 +87,7 @@ export const AssetCard = ({ asset }: { asset: EnrichedAsset }) => {
             <>
               <div>
                 <span className="text-[11px] text-base-content/60 block">
-                  {listing.mode === 1
-                    ? "Giá thuê mỗi ngày"
-                    : listing.mode === 2
-                      ? "Giá đấu hiện tại"
-                      : "Giá ký quỹ"}
+                  {listing.mode === 1 ? "Giá thuê mỗi ngày" : listing.mode === 2 ? "Giá đấu hiện tại" : "Giá ký quỹ"}
                 </span>
                 <span className="text-base sm:text-lg font-bold text-primary tabular-nums">
                   {formatEther(

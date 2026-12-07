@@ -48,9 +48,7 @@ export default function HomePage() {
               <div className="flex items-center justify-between border-b border-base-300 pb-3">
                 <div className="flex items-center gap-2">
                   <span className="h-2.5 w-2.5 rounded-full bg-accent" />
-                  <span className="text-xs font-semibold text-base-content/80">
-                    Mẫu Hộ chiếu Onchain trực tiếp
-                  </span>
+                  <span className="text-xs font-semibold text-base-content/80">Mẫu Hộ chiếu Onchain trực tiếp</span>
                 </div>
                 <span className="font-mono text-xs text-base-content/60 tabular-nums">
                   {specimenAsset ? `VPASS #${specimenAsset.tokenId}` : "Chuẩn ERC-721 / 4907"}

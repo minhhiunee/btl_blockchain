@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatEther, parseEther } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import {
@@ -45,12 +46,50 @@ interface OnchainAttestation {
   revoked: boolean;
 }
 
+function EscrowStepper({ mode, status }: { mode: number; status: number }) {
+  const steps =
+    mode === 1
+      ? ["Niêm yết thuê", "Đang thuê ERC-4907", "Hoàn cọc & kết thúc"]
+      : ["Niêm yết", "Khóa ký quỹ", "Đã bàn giao", "Hoàn tất"];
+
+  const currentIdx =
+    mode === 1 ? (status === 0 ? 0 : status === 1 ? 1 : 2) : status === 0 ? 0 : status === 1 ? 1 : status === 2 ? 2 : 3;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5">
+        {steps.map((label, idx) => {
+          const done = idx < currentIdx || status === 3;
+          const active = idx === currentIdx && status < 3;
+          return (
+            <div key={label} className="flex-1 space-y-1">
+              <div
+                className={`h-1.5 rounded-full ${
+                  status === 4 ? "bg-error" : done ? "bg-accent" : active ? "bg-primary" : "bg-base-300"
+                }`}
+              />
+              <div
+                className={`text-[11px] truncate ${
+                  active ? "font-bold text-primary" : done ? "font-semibold text-accent" : "text-base-content/55"
+                }`}
+              >
+                {label}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function AssetDetailPage() {
   const params = useParams();
   const tokenId = Number(params?.id || 0);
   const { address } = useAccount();
   const { targetNetwork } = useTargetNetwork();
   const publicClient = usePublicClient({ chainId: targetNetwork.id });
+  const queryClient = useQueryClient();
 
   const { assets, isLoading, refetchAll } = useVeriAssetData();
   const asset: EnrichedAsset | undefined = assets.find(a => a.tokenId === tokenId);
@@ -62,16 +101,6 @@ export default function AssetDetailPage() {
   const { writeContractAsync: writeNFT } = useScaffoldWriteContract("AssetPassportNFT");
   const { writeContractAsync: writeMarket } = useScaffoldWriteContract("AssetMarketplaceEscrow");
 
-  const [attestations, setAttestations] = useState<OnchainAttestation[]>([]);
-  const [verifierNames, setVerifierNames] = useState<Record<string, string>>({});
-  const [sellerRep, setSellerRep] = useState<{ deals: number; reviews: number; score: number }>({
-    deals: 0,
-    reviews: 0,
-    score: 0,
-  });
-  const [royaltyBps, setRoyaltyBps] = useState<number>(0);
-
-  // Action states
   const [rentDays, setRentDays] = useState("2");
   const [bidAmountEth, setBidAmountEth] = useState("");
   const [disputeEvidence, setDisputeEvidence] = useState("");
@@ -80,22 +109,26 @@ export default function AssetDetailPage() {
   const [reviewComment, setReviewComment] = useState("");
   const [activeTab, setActiveTab] = useState<"timeline" | "poe">("timeline");
 
-  // Proof of Existence states
   const [verifyFile, setVerifyFile] = useState<File | null>(null);
   const [computedHash, setComputedHash] = useState<string>("");
   const [poeResult, setPoeResult] = useState<boolean | null>(null);
 
-  // Secondary re-list states (when owner holds unlisted NFT)
   const [relistMode, setRelistMode] = useState<0 | 1 | 2>(0);
   const [relistPrice, setRelistPrice] = useState("0.5");
   const [relistDeposit, setRelistDeposit] = useState("0.1");
   const [relistDays, setRelistDays] = useState("7");
   const [busy, setBusy] = useState(false);
 
-  const loadExtraDetails = useCallback(async () => {
-    if (!publicClient || !registryContract || !nftContract || !tokenId) return;
-    try {
-      const [atts, verifiers, royaltyRes] = await Promise.all([
+  const targetSeller = asset?.latestListing?.seller || asset?.owner;
+
+  const { data: extraDetails } = useQuery({
+    queryKey: ["asset-details", targetNetwork.id, tokenId, targetSeller],
+    enabled: Boolean(publicClient && registryContract && nftContract && tokenId),
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      if (!publicClient || !registryContract || !nftContract) return null;
+      const [atts, verifiers, royaltyRes, rep] = await Promise.all([
         publicClient.readContract({
           address: registryContract.address,
           abi: registryContract.abi,
@@ -113,45 +146,45 @@ export default function AssetDetailPage() {
           functionName: "royaltyInfo",
           args: [BigInt(tokenId), 10000n],
         }),
+        targetSeller
+          ? publicClient.readContract({
+              address: registryContract.address,
+              abi: registryContract.abi,
+              functionName: "getUserReputation",
+              args: [targetSeller],
+            })
+          : Promise.resolve(null),
       ]);
 
       const nameMap: Record<string, string> = {};
-      for (const v of verifiers as any[]) {
+      for (const v of verifiers as readonly { account: string; orgName: string }[]) {
         nameMap[v.account.toLowerCase()] = v.orgName;
       }
-      setVerifierNames(nameMap);
-      setAttestations(
-        (atts as unknown as OnchainAttestation[]).map(x => ({
+
+      const [, rAmt] = royaltyRes as [string, bigint];
+      const repObj = rep as { completedDeals: bigint; totalReviews: bigint; totalScore: bigint } | null;
+
+      return {
+        attestations: (atts as unknown as OnchainAttestation[]).map(x => ({
           ...x,
           attType: Number(x.attType),
           rating: Number(x.rating),
         })),
-      );
-      const [, rAmt] = royaltyRes as [string, bigint];
-      setRoyaltyBps(Number(rAmt));
+        verifierNames: nameMap,
+        royaltyBps: Number(rAmt),
+        sellerRep: {
+          deals: repObj ? Number(repObj.completedDeals) : 0,
+          reviews: repObj ? Number(repObj.totalReviews) : 0,
+          score: repObj ? Number(repObj.totalScore) : 0,
+        },
+      };
+    },
+  });
 
-      const targetSeller = asset?.latestListing?.seller || asset?.owner;
-      if (targetSeller) {
-        const rep = (await publicClient.readContract({
-          address: registryContract.address,
-          abi: registryContract.abi,
-          functionName: "getUserReputation",
-          args: [targetSeller as `0x${string}`],
-        })) as any;
-        setSellerRep({
-          deals: Number(rep.completedDeals),
-          reviews: Number(rep.totalReviews),
-          score: Number(rep.totalScore),
-        });
-      }
-    } catch (e) {
-      console.error("Failed loading extra details:", e);
-    }
-  }, [publicClient, registryContract, nftContract, tokenId, asset?.latestListing?.seller, asset?.owner]);
-
-  useEffect(() => {
-    loadExtraDetails();
-  }, [loadExtraDetails]);
+  const attestations = extraDetails?.attestations ?? [];
+  const verifierNames = extraDetails?.verifierNames ?? {};
+  const royaltyBps = extraDetails?.royaltyBps ?? 0;
+  const sellerRep = extraDetails?.sellerRep ?? { deals: 0, reviews: 0, score: 0 };
 
   const handleFileVerify = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -172,6 +205,13 @@ export default function AssetDetailPage() {
     }
   };
 
+  const refreshPageData = async () => {
+    await Promise.all([
+      refetchAll(),
+      queryClient.invalidateQueries({ queryKey: ["asset-details", targetNetwork.id, tokenId] }),
+    ]);
+  };
+
   const runTx = async (fn: () => Promise<`0x${string}` | undefined>, successMsg: string) => {
     if (!publicClient) return;
     setBusy(true);
@@ -180,8 +220,7 @@ export default function AssetDetailPage() {
       if (!hash) return;
       await publicClient.waitForTransactionReceipt({ hash });
       notification.success(successMsg);
-      await refetchAll();
-      await loadExtraDetails();
+      await refreshPageData();
     } catch (err: any) {
       notification.error(err?.shortMessage || err?.message || "Giao dịch thất bại");
     } finally {
@@ -222,8 +261,8 @@ export default function AssetDetailPage() {
       if (listHash) {
         await publicClient.waitForTransactionReceipt({ hash: listHash });
       }
-      notification.success("Đã niêm yết lại tài sản thành công!");
-      await refetchAll();
+      notification.success("Đã niêm yết lại tài sản");
+      await refreshPageData();
     } catch (err: any) {
       notification.error(err?.shortMessage || err?.message || "Lỗi khi niêm yết lại");
     } finally {
@@ -233,8 +272,8 @@ export default function AssetDetailPage() {
 
   if (isLoading && !asset) {
     return (
-      <div className="max-w-6xl mx-auto p-10 space-y-6">
-        <div className="h-96 rounded-2xl bg-base-100 animate-pulse border border-base-300" />
+      <div className="max-w-7xl mx-auto p-8 space-y-6">
+        <div className="h-96 rounded-xl bg-base-100 animate-pulse border border-base-300" />
       </div>
     );
   }
@@ -242,7 +281,7 @@ export default function AssetDetailPage() {
   if (!asset) {
     return (
       <div className="max-w-3xl mx-auto p-12 text-center space-y-4">
-        <h1 className="text-2xl font-bold">Không tìm thấy Hộ chiếu tài sản #{tokenId}</h1>
+        <h1 className="font-display text-2xl font-bold">Không tìm thấy Hộ chiếu tài sản #{tokenId}</h1>
         <Link href="/marketplace" className="btn btn-primary">
           Quay lại Chợ tài sản
         </Link>
@@ -265,51 +304,50 @@ export default function AssetDetailPage() {
   const avgRating = sellerRep.reviews > 0 ? (sellerRep.score / sellerRep.reviews).toFixed(1) : "Chưa có";
 
   return (
-    <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      <div className="flex items-center justify-between gap-4">
-        <Link href="/marketplace" className="btn btn-ghost btn-sm gap-2">
+    <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <div className="flex items-center justify-between gap-4 border-b border-base-300 pb-4">
+        <Link href="/marketplace" prefetch={true} className="btn btn-ghost btn-sm gap-2 px-2">
           <ArrowLeftIcon className="h-4 w-4" />
-          <span>Quay lại Chợ tài sản</span>
+          <span>Chợ tài sản</span>
         </Link>
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-xs px-2.5 py-1 rounded-lg bg-base-100 border border-base-300">
-            Passport #{asset.tokenId}
-          </span>
+        <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+          <span className="px-2.5 py-1 rounded-md bg-base-100 border border-base-300">Hộ chiếu #{asset.tokenId}</span>
           {listing && (
-            <span className="font-mono text-xs px-2.5 py-1 rounded-lg bg-base-100 border border-base-300">
-              Listing #{listing.listingId}
+            <span className="px-2.5 py-1 rounded-md bg-base-100 border border-base-300">
+              Phiên #{listing.listingId}
             </span>
           )}
         </div>
       </div>
 
-      {/* Main Split View */}
       <div className="grid lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Media & Attributes */}
+        {/* Left: Passport Document & Specs */}
         <div className="lg:col-span-7 space-y-6">
-          <div className="glass-card overflow-hidden">
-            <div className="relative h-80 sm:h-96 bg-base-200">
+          <div className="registry-panel overflow-hidden">
+            <div className="relative aspect-[16/10] bg-base-200 border-b border-base-300">
               <img
                 src={resolveAssetUri(asset.metadata.image)}
                 alt={asset.metadata.name}
                 className="w-full h-full object-cover"
               />
               <div className="absolute top-4 left-4 flex flex-wrap gap-2">
-                <span className={`badge ${category.badgeClass} font-semibold shadow`}>{category.name}</span>
+                <span className="px-2.5 py-1 rounded-md bg-base-100/95 border border-base-300 text-xs font-semibold">
+                  {category.name}
+                </span>
                 {listing && (
-                  <span className={`badge ${MODE_LABELS[listing.mode].color} font-semibold shadow`}>
+                  <span className="px-2.5 py-1 rounded-md bg-neutral text-neutral-content text-xs font-medium">
                     {MODE_LABELS[listing.mode].label}
                   </span>
                 )}
               </div>
               <div className="absolute top-4 right-4">
                 {asset.isVerified ? (
-                  <span className="badge badge-success gap-1.5 text-white font-semibold shadow-md py-3">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-accent text-accent-content text-xs font-semibold">
                     <CheckBadgeIcon className="h-4 w-4" />
                     Đã xác thực Onchain
                   </span>
                 ) : (
-                  <span className="badge badge-warning gap-1.5 font-semibold shadow-md py-3">
+                  <span className="inline-flex items-center px-3 py-1.5 rounded-md bg-base-100/95 border border-base-300 text-xs font-semibold">
                     Chờ tổ chức thẩm định
                   </span>
                 )}
@@ -318,69 +356,68 @@ export default function AssetDetailPage() {
 
             <div className="p-6 space-y-5">
               <div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold">{asset.metadata.name}</h1>
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold m-0">{asset.metadata.name}</h1>
                 {asset.metadata.location && (
-                  <p className="text-sm opacity-70 flex items-center gap-1.5 mt-1 mb-0">
-                    <MapPinIcon className="h-4 w-4 text-primary" />
+                  <p className="text-sm text-base-content/65 flex items-center gap-1.5 mt-1.5 mb-0">
+                    <MapPinIcon className="h-4 w-4 text-primary shrink-0" />
                     {asset.metadata.location}
                   </p>
                 )}
               </div>
 
-              <p className="text-sm sm:text-base opacity-85 leading-relaxed m-0">{asset.metadata.description}</p>
+              <p className="text-sm sm:text-base text-base-content/80 leading-relaxed m-0">
+                {asset.metadata.description}
+              </p>
 
-              {/* Dynamic Attributes */}
               {asset.metadata.attributes && Object.keys(asset.metadata.attributes).length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {Object.entries(asset.metadata.attributes).map(([k, v]) => (
-                    <div key={k} className="p-3 rounded-xl bg-base-200 border border-base-300">
-                      <div className="text-[11px] uppercase tracking-wider opacity-60">{k}</div>
-                      <div className="font-bold text-sm mt-0.5">{v}</div>
+                    <div key={k} className="p-3 rounded-lg bg-base-200 border border-base-300">
+                      <div className="text-[11px] text-base-content/60">{k}</div>
+                      <div className="font-semibold text-sm mt-0.5">{v}</div>
                     </div>
                   ))}
                 </div>
               )}
 
-              {/* Passport Metadata Strip */}
               <div className="grid sm:grid-cols-3 gap-4 pt-4 border-t border-base-300 text-xs">
                 <div>
-                  <span className="opacity-60 block mb-1">Chủ sở hữu hiện tại</span>
+                  <span className="text-base-content/60 block mb-1">Chủ sở hữu hiện tại</span>
                   <Address address={listing && listing.status <= 2 ? listing.seller : asset.owner} size="sm" />
                 </div>
                 <div>
-                  <span className="opacity-60 block mb-1">Người tạo gốc (Creator)</span>
+                  <span className="text-base-content/60 block mb-1">Người tạo gốc</span>
                   <Address address={asset.originalCreator} size="sm" />
                 </div>
                 <div>
-                  <span className="opacity-60 block mb-1">Bản quyền ERC-2981</span>
-                  <span className="font-bold text-sm">{(royaltyBps / 100).toFixed(1)}%</span>
+                  <span className="text-base-content/60 block mb-1">Bản quyền ERC-2981</span>
+                  <span className="font-bold text-sm tabular-nums">{(royaltyBps / 100).toFixed(1)}%</span>
                 </div>
               </div>
 
-              {/* ERC-4907 Active Digital Key Banner */}
               {asset.activeUser !== "0x0000000000000000000000000000000000000000" && (
                 <div
-                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                    isActiveRenter ? "bg-accent/15 border-accent" : "bg-base-200 border-base-300"
+                  className={`p-4 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isActiveRenter ? "bg-accent/10 border-accent" : "bg-base-200 border-base-300"
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <KeyIcon className="h-6 w-6 text-accent shrink-0" />
+                    <KeyIcon className="h-5 w-5 text-accent shrink-0" />
                     <div>
                       <div className="font-bold text-sm">
                         {isActiveRenter
-                          ? "Bạn đang giữ Chìa khóa số ERC-4907!"
-                          : "Quyền sử dụng ERC-4907 đang hoạt động"}
+                          ? "Bạn đang giữ chìa khóa sử dụng ERC-4907"
+                          : "Quyền sử dụng ERC-4907 đang hiệu lực"}
                       </div>
-                      <div className="text-xs opacity-75 flex items-center gap-1.5 mt-0.5">
+                      <div className="text-xs text-base-content/70 flex items-center gap-1.5 mt-0.5">
                         <span>Người thuê:</span>
                         <Address address={asset.activeUser} size="xs" />
                       </div>
                     </div>
                   </div>
-                  <div className="text-xs font-semibold badge badge-accent gap-1 py-3">
+                  <div className="badge badge-accent text-white gap-1 py-3 font-medium">
                     <ClockIcon className="h-3.5 w-3.5" />
-                    Hết hạn: {formatTimeRemaining(asset.userExpires)}
+                    {formatTimeRemaining(asset.userExpires)}
                   </div>
                 </div>
               )}
@@ -388,71 +425,67 @@ export default function AssetDetailPage() {
           </div>
         </div>
 
-        {/* Right: Smart Escrow / Rent / Auction Panel */}
-        <div className="lg:col-span-5 space-y-5">
-          {/* Seller Reputation Card */}
-          <div className="glass-card p-5 flex items-center justify-between gap-4">
+        {/* Right: Sticky Escrow Control Panel */}
+        <div className="lg:col-span-5 lg:sticky lg:top-24 space-y-4">
+          <div className="registry-panel p-4 flex items-center justify-between gap-4">
             <div>
-              <div className="text-xs opacity-60">Uy tín người bán</div>
-              <div className="font-bold text-sm mt-0.5 flex items-center gap-2">
+              <div className="text-xs text-base-content/60">Uy tín người bán</div>
+              <div className="font-bold text-sm mt-0.5 flex items-center gap-2 tabular-nums">
                 <span className="flex items-center gap-1 text-warning">
                   <StarIcon className="h-4 w-4" /> {avgRating}
                 </span>
-                <span className="opacity-50">•</span>
-                <span>{sellerRep.deals} giao dịch thành công</span>
+                <span className="text-base-content/40">•</span>
+                <span>{sellerRep.deals} giao dịch hoàn tất</span>
               </div>
             </div>
-            <Link href="/verify" className="btn btn-ghost btn-xs">
-              Xem thẩm định →
+            <Link href="/verify" className="text-xs font-semibold text-primary hover:underline">
+              Xem thẩm định
             </Link>
           </div>
 
-          {/* Listing Transaction Box */}
           {listing && listing.status <= 4 ? (
-            <div className="glass-card p-6 space-y-5 border-primary/25">
+            <div className="registry-panel p-6 space-y-5 border-primary/30">
               <div className="flex items-center justify-between">
-                <span className={`badge ${MODE_LABELS[listing.mode].color} font-semibold`}>
-                  {MODE_LABELS[listing.mode].label}
-                </span>
-                <span className={`badge ${ESCROW_STATUS_LABELS[listing.status].color} font-semibold`}>
+                <span className="font-semibold text-sm">{MODE_LABELS[listing.mode].label}</span>
+                <span className={`badge ${ESCROW_STATUS_LABELS[listing.status].color} font-medium`}>
                   {ESCROW_STATUS_LABELS[listing.status].label}
                 </span>
               </div>
 
-              {/* Price Display */}
-              <div className="p-4 rounded-xl bg-base-200 border border-base-300 space-y-1">
-                <div className="text-xs opacity-65">
+              <EscrowStepper mode={listing.mode} status={listing.status} />
+
+              <div className="p-4 rounded-lg bg-base-200 border border-base-300 space-y-1">
+                <div className="text-xs text-base-content/65">
                   {listing.mode === 1
                     ? "Giá thuê mỗi ngày"
                     : listing.mode === 2
                       ? listing.escrowedAmount > 0n
                         ? "Giá đặt cao nhất hiện tại"
-                        : "Giá khởi điểm đấu giá"
-                      : "Giá mua qua Smart Escrow"}
+                        : "Giá khởi điểm"
+                      : "Giá ký quỹ Smart Escrow"}
                 </div>
-                <div className="text-3xl font-extrabold text-primary">
+                <div className="font-display text-3xl font-extrabold text-primary tabular-nums">
                   {formatEther(
                     listing.mode === 2 && listing.escrowedAmount > 0n ? listing.escrowedAmount : listing.price,
                   )}{" "}
                   ETH
                 </div>
                 {listing.mode === 1 && (
-                  <div className="text-xs opacity-75">
+                  <div className="text-xs text-base-content/75 tabular-nums">
                     Tiền cọc hoàn lại: <strong>{formatEther(listing.securityDeposit)} ETH</strong> • Tối đa{" "}
                     {listing.maxRentDays} ngày
                   </div>
                 )}
                 {listing.deadline > 0 && listing.status <= 2 && (
-                  <div className="text-xs opacity-75 flex items-center gap-1 pt-1">
+                  <div className="text-xs text-base-content/75 flex items-center gap-1 pt-1">
                     <ClockIcon className="h-3.5 w-3.5" />
                     Thời hạn: {formatTimeRemaining(listing.deadline)}
                   </div>
                 )}
               </div>
 
-              {/* SALE FLOW */}
               {listing.mode === 0 && (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {listing.status === 0 && !isSeller && (
                     <button
                       disabled={busy || !address}
@@ -464,12 +497,12 @@ export default function AssetDetailPage() {
                               args: [BigInt(listing.listingId)],
                               value: listing.price,
                             }),
-                          "Đã khóa ETH vào Smart Escrow!",
+                          "Đã khóa ETH vào Smart Escrow",
                         )
                       }
-                      className="btn btn-primary w-full btn-lg rounded-xl"
+                      className="btn btn-primary w-full btn-lg"
                     >
-                      {busy ? "Đang xử lý..." : `Mua & Khóa ${formatEther(listing.price)} ETH vào Escrow`}
+                      {busy ? "Đang xử lý..." : `Khóa ${formatEther(listing.price)} ETH vào ký quỹ`}
                     </button>
                   )}
 
@@ -486,9 +519,9 @@ export default function AssetDetailPage() {
                           "Đã hủy niêm yết và trả NFT về ví",
                         )
                       }
-                      className="btn btn-outline btn-error w-full rounded-xl"
+                      className="btn btn-outline btn-error w-full"
                     >
-                      Hủy niêm yết &amp; Thu hồi NFT
+                      Hủy niêm yết &amp; thu hồi NFT
                     </button>
                   )}
 
@@ -505,9 +538,9 @@ export default function AssetDetailPage() {
                           "Đã xác nhận bàn giao tài sản",
                         )
                       }
-                      className="btn btn-primary w-full rounded-xl"
+                      className="btn btn-primary w-full"
                     >
-                      Xác nhận Đã bàn giao tài sản
+                      Xác nhận đã bàn giao
                     </button>
                   )}
 
@@ -521,12 +554,12 @@ export default function AssetDetailPage() {
                               functionName: "confirmReceipt",
                               args: [BigInt(listing.listingId)],
                             }),
-                          "Hoàn tất giao dịch! NFT đã chuyển về ví bạn.",
+                          "Hoàn tất ký quỹ, NFT đã chuyển về ví bạn",
                         )
                       }
-                      className="btn btn-success text-white w-full btn-lg rounded-xl"
+                      className="btn btn-accent text-white w-full btn-lg"
                     >
-                      Xác nhận Đã nhận hàng &amp; Giải ngân
+                      Xác nhận đã nhận &amp; giải ngân
                     </button>
                   )}
 
@@ -540,25 +573,24 @@ export default function AssetDetailPage() {
                               functionName: "confirmReceipt",
                               args: [BigInt(listing.listingId)],
                             }),
-                          "Đã giải ngân sau khi hết thời hạn khiếu nại",
+                          "Đã giải ngân sau thời hạn khiếu nại",
                         )
                       }
-                      className="btn btn-outline btn-success w-full rounded-xl"
+                      className="btn btn-outline btn-accent w-full"
                     >
-                      Giải ngân (nếu đã quá hạn xác nhận)
+                      Giải ngân khi quá hạn xác nhận
                     </button>
                   )}
                 </div>
               )}
 
-              {/* RENTAL FLOW */}
               {listing.mode === 1 && (
                 <div className="space-y-3">
                   {listing.status === 0 && !isSeller && (
                     <>
                       <div className="form-control">
-                        <label className="label">
-                          <span className="label-text font-semibold">
+                        <label className="label py-1">
+                          <span className="label-text text-xs font-semibold">
                             Số ngày muốn thuê (1 – {listing.maxRentDays})
                           </span>
                         </label>
@@ -566,7 +598,7 @@ export default function AssetDetailPage() {
                           type="number"
                           min={1}
                           max={listing.maxRentDays}
-                          className="input input-bordered rounded-xl"
+                          className="input input-bordered input-sm tabular-nums"
                           value={rentDays}
                           onChange={e => setRentDays(e.target.value)}
                         />
@@ -585,12 +617,12 @@ export default function AssetDetailPage() {
                                     args: [BigInt(listing.listingId), d],
                                     value: total,
                                   }),
-                                `Thuê thành công ${d} ngày! Bạn đã nhận chìa khóa ERC-4907.`,
+                                `Đã thuê ${d} ngày và kích hoạt chìa khóa ERC-4907`,
                               )
                             }
-                            className="btn btn-accent text-white w-full btn-lg rounded-xl"
+                            className="btn btn-accent text-white w-full btn-lg"
                           >
-                            Thuê {d} ngày (Tổng {formatEther(total)} ETH)
+                            Thuê {d} ngày ({formatEther(total)} ETH)
                           </button>
                         );
                       })()}
@@ -610,9 +642,9 @@ export default function AssetDetailPage() {
                           "Đã hủy tin cho thuê",
                         )
                       }
-                      className="btn btn-outline btn-error w-full rounded-xl"
+                      className="btn btn-outline btn-error w-full"
                     >
-                      Hủy cho thuê &amp; Thu hồi NFT
+                      Hủy cho thuê &amp; thu hồi NFT
                     </button>
                   )}
 
@@ -626,18 +658,17 @@ export default function AssetDetailPage() {
                               functionName: "completeRental",
                               args: [BigInt(listing.listingId)],
                             }),
-                          "Đã kết thúc thuê & hoàn tiền cọc qua Pull-Payment!",
+                          "Đã kết thúc hợp đồng thuê & hoàn tiền cọc",
                         )
                       }
-                      className="btn btn-primary w-full rounded-xl"
+                      className="btn btn-primary w-full"
                     >
-                      {isBuyer ? "Trả tài sản & Nhận lại tiền cọc" : "Kết thúc hợp đồng (sau khi hết hạn)"}
+                      {isBuyer ? "Trả tài sản & nhận lại cọc" : "Kết thúc hợp đồng thuê"}
                     </button>
                   )}
                 </div>
               )}
 
-              {/* AUCTION FLOW */}
               {listing.mode === 2 && (
                 <div className="space-y-3">
                   {listing.status === 0 && (
@@ -647,10 +678,10 @@ export default function AssetDetailPage() {
                           <input
                             type="number"
                             step="0.01"
-                            placeholder={`Tối thiểu > ${formatEther(
+                            placeholder={`> ${formatEther(
                               listing.escrowedAmount > 0n ? listing.escrowedAmount : listing.price,
                             )} ETH`}
-                            className="input input-bordered flex-1 rounded-xl"
+                            className="input input-bordered flex-1 tabular-nums"
                             value={bidAmountEth}
                             onChange={e => setBidAmountEth(e.target.value)}
                           />
@@ -664,10 +695,10 @@ export default function AssetDetailPage() {
                                     args: [BigInt(listing.listingId)],
                                     value: parseEther(bidAmountEth),
                                   }),
-                                "Đặt giá đấu giá thành công!",
+                                "Đã đặt giá đấu giá",
                               )
                             }
-                            className="btn btn-warning rounded-xl"
+                            className="btn btn-warning"
                           >
                             Đặt giá
                           </button>
@@ -683,12 +714,12 @@ export default function AssetDetailPage() {
                                 functionName: "finalizeAuction",
                                 args: [BigInt(listing.listingId)],
                               }),
-                            "Đã kết thúc đấu giá!",
+                            "Đã kết thúc phiên đấu giá",
                           )
                         }
-                        className="btn btn-outline w-full rounded-xl"
+                        className="btn btn-outline border-base-300 w-full"
                       >
-                        Kết thúc đấu giá (khi hết giờ)
+                        Chốt phiên đấu giá
                       </button>
                     </>
                   )}
@@ -703,12 +734,12 @@ export default function AssetDetailPage() {
                               functionName: "markDelivered",
                               args: [BigInt(listing.listingId)],
                             }),
-                          "Đã xác nhận giao tài sản cho người thắng đấu giá",
+                          "Đã xác nhận giao tài sản",
                         )
                       }
-                      className="btn btn-primary w-full rounded-xl"
+                      className="btn btn-primary w-full"
                     >
-                      Xác nhận Đã giao hàng
+                      Xác nhận đã giao hàng
                     </button>
                   )}
 
@@ -722,34 +753,34 @@ export default function AssetDetailPage() {
                               functionName: "confirmReceipt",
                               args: [BigInt(listing.listingId)],
                             }),
-                          "Hoàn tất đấu giá & nhận NFT!",
+                          "Đã nhận NFT thắng đấu giá",
                         )
                       }
-                      className="btn btn-success text-white w-full rounded-xl"
+                      className="btn btn-accent text-white w-full"
                     >
-                      Xác nhận nhận hàng &amp; Nhận NFT
+                      Xác nhận nhận hàng &amp; nhận NFT
                     </button>
                   )}
                 </div>
               )}
 
-              {/* Dispute Trigger (Buyer or Seller during Funded/Delivered) */}
               {(listing.status === 1 || listing.status === 2) && (isBuyer || isSeller) && (
                 <div className="pt-2 border-t border-base-300">
                   {!showDisputeModal ? (
                     <button
+                      type="button"
                       onClick={() => setShowDisputeModal(true)}
                       className="btn btn-ghost btn-xs text-error gap-1 w-full"
                     >
                       <ExclamationTriangleIcon className="h-4 w-4" />
-                      Gặp sự cố? Mở tranh chấp Trọng tài phi tập trung
+                      Mở tranh chấp trọng tài phi tập trung
                     </button>
                   ) : (
-                    <div className="p-3 rounded-xl bg-error/10 border border-error/30 space-y-2">
-                      <div className="text-xs font-bold text-error">Gửi bằng chứng tranh chấp lên Tòa Trọng tài</div>
+                    <div className="p-3 rounded-lg bg-error/10 border border-error/30 space-y-2">
+                      <div className="text-xs font-bold text-error">Gửi bằng chứng tranh chấp</div>
                       <input
                         type="text"
-                        placeholder="Link bằng chứng / mô tả lý do tranh chấp..."
+                        placeholder="Link bằng chứng hoặc mô tả sự cố..."
                         className="input input-bordered input-sm w-full"
                         value={disputeEvidence}
                         onChange={e => setDisputeEvidence(e.target.value)}
@@ -764,15 +795,19 @@ export default function AssetDetailPage() {
                                   functionName: "openDispute",
                                   args: [BigInt(listing.listingId), disputeEvidence.trim()],
                                 }),
-                              "Đã mở hồ sơ tranh chấp! Chuyển sang Tòa Trọng tài.",
+                              "Đã mở hồ sơ tranh chấp",
                             )
                           }
                           className="btn btn-error btn-sm flex-1"
                         >
-                          Xác nhận Mở tranh chấp
+                          Mở tranh chấp
                         </button>
-                        <button onClick={() => setShowDisputeModal(false)} className="btn btn-ghost btn-sm">
-                          Hủy
+                        <button
+                          type="button"
+                          onClick={() => setShowDisputeModal(false)}
+                          className="btn btn-ghost btn-sm"
+                        >
+                          Đóng
                         </button>
                       </div>
                     </div>
@@ -781,32 +816,31 @@ export default function AssetDetailPage() {
               )}
 
               {listing.status === 4 && (
-                <div className="p-4 rounded-xl bg-error/10 border border-error/30 space-y-2">
-                  <div className="font-bold text-sm text-error">Giao dịch đang có Tranh chấp #{listing.disputeId}</div>
-                  <p className="text-xs opacity-80 m-0">
-                    Tiền ký quỹ đang được khóa chờ Hội đồng Trọng tài bỏ phiếu kín Commit–Reveal.
+                <div className="p-4 rounded-lg bg-error/10 border border-error/30 space-y-2">
+                  <div className="font-bold text-sm text-error">Đang xét xử Tranh chấp #{listing.disputeId}</div>
+                  <p className="text-xs text-base-content/80 m-0">
+                    Tiền ký quỹ đang tạm khóa chờ Hội đồng trọng tài bỏ phiếu kín.
                   </p>
                   <Link href="/verify?tab=court" className="btn btn-error btn-sm w-full">
-                    Đi tới Tòa Trọng tài →
+                    Mở Tòa Trọng tài
                   </Link>
                 </div>
               )}
             </div>
           ) : (
-            <div className="glass-card p-6 space-y-4">
+            <div className="registry-panel p-6 space-y-4">
               {listing && (
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold">Trạng thái gần nhất</span>
+                  <span className="text-sm font-semibold">Trạng thái phiên trước</span>
                   <span className={`badge ${ESCROW_STATUS_LABELS[listing.status].color}`}>
                     {ESCROW_STATUS_LABELS[listing.status].label}
                   </span>
                 </div>
               )}
 
-              {/* Verified Post-Escrow Review Form */}
               {listing && listing.status === 3 && isBuyer && !listing.reviewed && (
-                <div className="p-4 rounded-xl bg-warning/10 border border-warning/30 space-y-3">
-                  <div className="font-bold text-sm">Đánh giá người bán (chỉ dành cho người đã mua thật)</div>
+                <div className="p-4 rounded-lg bg-warning/10 border border-warning/30 space-y-3">
+                  <div className="font-bold text-sm">Đánh giá người bán sau giao dịch</div>
                   <div className="flex items-center gap-1">
                     {[1, 2, 3, 4, 5].map(star => (
                       <button
@@ -820,11 +854,11 @@ export default function AssetDetailPage() {
                         ★
                       </button>
                     ))}
-                    <span className="text-xs ml-2 font-semibold">{reviewRating}/5 sao</span>
+                    <span className="text-xs ml-2 font-semibold tabular-nums">{reviewRating}/5 sao</span>
                   </div>
                   <input
                     type="text"
-                    placeholder="Nhận xét về tài sản và người bán..."
+                    placeholder="Nhận xét thực tế về tài sản..."
                     className="input input-bordered input-sm w-full"
                     value={reviewComment}
                     onChange={e => setReviewComment(e.target.value)}
@@ -838,37 +872,34 @@ export default function AssetDetailPage() {
                             functionName: "submitReview",
                             args: [BigInt(listing.listingId), reviewRating, reviewComment.trim()],
                           }),
-                        "Đã ghi nhận đánh giá xác thực lên chuỗi!",
+                        "Đã ghi nhận đánh giá lên chuỗi",
                       )
                     }
                     className="btn btn-warning btn-sm w-full"
                   >
-                    Gửi Đánh giá Onchain
+                    Gửi đánh giá
                   </button>
                 </div>
               )}
 
-              {/* Secondary Market Re-list for current NFT Owner */}
               {isOwnerUnlisted ? (
                 <div className="space-y-3 pt-2 border-t border-base-300">
-                  <div className="font-bold text-sm text-primary">
-                    Bạn đang sở hữu Hộ chiếu NFT này — Đăng bán/cho thuê lại
-                  </div>
+                  <div className="font-bold text-sm text-primary">Đăng bán hoặc cho thuê lại tài sản này</div>
                   <select
-                    className="select select-bordered select-sm w-full rounded-xl"
+                    className="select select-bordered select-sm w-full"
                     value={relistMode}
                     onChange={e => setRelistMode(Number(e.target.value) as 0 | 1 | 2)}
                   >
-                    <option value={0}>Bán lại qua Ký quỹ Escrow</option>
+                    <option value={0}>Bán qua Ký quỹ Escrow</option>
                     {category.supportsRent && <option value={1}>Cho thuê (ERC-4907)</option>}
-                    <option value={2}>Mở đấu giá Onchain</option>
+                    <option value={2}>Đấu giá Onchain</option>
                   </select>
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="number"
                       step="0.01"
                       placeholder="Giá ETH"
-                      className="input input-bordered input-sm rounded-xl"
+                      className="input input-bordered input-sm tabular-nums"
                       value={relistPrice}
                       onChange={e => setRelistPrice(e.target.value)}
                     />
@@ -876,7 +907,7 @@ export default function AssetDetailPage() {
                       type="number"
                       min="1"
                       placeholder="Số ngày"
-                      className="input input-bordered input-sm rounded-xl"
+                      className="input input-bordered input-sm tabular-nums"
                       value={relistDays}
                       onChange={e => setRelistDays(e.target.value)}
                     />
@@ -886,19 +917,18 @@ export default function AssetDetailPage() {
                       type="number"
                       step="0.01"
                       placeholder="Tiền cọc ETH"
-                      className="input input-bordered input-sm w-full rounded-xl"
+                      className="input input-bordered input-sm w-full tabular-nums"
                       value={relistDeposit}
                       onChange={e => setRelistDeposit(e.target.value)}
                     />
                   )}
-                  <button disabled={busy} onClick={handleRelist} className="btn btn-primary btn-sm w-full rounded-xl">
-                    {busy ? "Đang xử lý..." : "Approve & Niêm yết ngay"}
+                  <button disabled={busy} onClick={handleRelist} className="btn btn-primary btn-sm w-full">
+                    {busy ? "Đang xử lý..." : "Ủy quyền & niêm yết"}
                   </button>
                 </div>
               ) : (
-                <p className="text-sm opacity-70 m-0">
-                  Tài sản hiện không trong phiên giao dịch mới. Bạn có thể kiểm tra toàn bộ lịch sử và xác thực tài liệu
-                  ở bên dưới.
+                <p className="text-sm text-base-content/70 m-0">
+                  Tài sản hiện không có phiên mở mới. Xem lịch sử hộ chiếu và kiểm chứng tài liệu ở bên dưới.
                 </p>
               )}
             </div>
@@ -907,81 +937,83 @@ export default function AssetDetailPage() {
       </div>
 
       {/* Bottom Tabs: Provenance Timeline & SHA-256 Proof of Existence */}
-      <div className="glass-card p-6 space-y-6">
-        <div className="tabs tabs-boxed w-fit bg-base-200 p-1 rounded-xl">
+      <div className="registry-panel p-6 space-y-6">
+        <div className="flex flex-wrap gap-2 border-b border-base-300 pb-3">
           <button
-            className={`tab rounded-lg font-semibold ${activeTab === "timeline" ? "tab-active" : ""}`}
+            type="button"
+            className={`btn btn-sm ${activeTab === "timeline" ? "btn-primary" : "btn-ghost"}`}
             onClick={() => setActiveTab("timeline")}
           >
-            Hộ chiếu &amp; Lịch sử tài sản ({attestations.length + 1})
+            Lịch sử hộ chiếu ({attestations.length + 1})
           </button>
           <button
-            className={`tab rounded-lg font-semibold ${activeTab === "poe" ? "tab-active" : ""}`}
+            type="button"
+            className={`btn btn-sm ${activeTab === "poe" ? "btn-primary" : "btn-ghost"}`}
             onClick={() => setActiveTab("poe")}
           >
-            Kiểm chứng tài liệu (SHA-256)
+            Kiểm chứng tài liệu SHA-256
           </button>
         </div>
 
         {activeTab === "timeline" ? (
-          <div className="space-y-4">
-            {/* Minting Event */}
-            <div className="flex gap-4 p-4 rounded-xl bg-base-200/70 border border-base-300">
-              <div className="h-10 w-10 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
+          <div className="space-y-3">
+            <div className="flex gap-4 p-4 rounded-lg bg-base-200/70 border border-base-300">
+              <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
                 <ShieldCheckIcon className="h-5 w-5" />
               </div>
-              <div className="space-y-1 flex-1">
+              <div className="space-y-1 flex-1 min-w-0">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-sm">Khởi tạo Hộ chiếu tài sản NFT #{asset.tokenId}</span>
-                  <span className="text-xs opacity-60">{new Date(asset.createdAt * 1000).toLocaleString("vi-VN")}</span>
+                  <span className="font-bold text-sm">Khởi tạo Hộ chiếu NFT #{asset.tokenId}</span>
+                  <span className="text-xs text-base-content/60 tabular-nums">
+                    {new Date(asset.createdAt * 1000).toLocaleString("vi-VN")}
+                  </span>
                 </div>
-                <div className="text-xs opacity-75 flex items-center gap-1.5">
-                  <span>Người tạo gốc:</span>
+                <div className="text-xs text-base-content/75 flex items-center gap-1.5">
+                  <span>Người tạo:</span>
                   <Address address={asset.originalCreator} size="xs" />
                 </div>
                 {asset.documentHash !== "0x0000000000000000000000000000000000000000000000000000000000000000" && (
-                  <div className="text-[11px] font-mono opacity-65 break-all">
-                    Document SHA-256: {asset.documentHash}
+                  <div className="text-[11px] font-mono text-base-content/65 break-all">
+                    SHA-256: {asset.documentHash}
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Attestations & Reviews */}
             {attestations.map(att => {
               const info = ATTESTATION_TYPE_LABELS[att.attType] || ATTESTATION_TYPE_LABELS[0];
               const orgName = verifierNames[att.attester.toLowerCase()];
               return (
                 <div
                   key={att.uid}
-                  className={`flex gap-4 p-4 rounded-xl border ${
+                  className={`flex gap-4 p-4 rounded-lg border ${
                     att.revoked ? "bg-error/5 border-error/25 opacity-60" : "bg-base-100 border-base-300"
                   }`}
                 >
-                  <div className="h-10 w-10 rounded-full bg-accent/15 text-accent flex items-center justify-center shrink-0">
+                  <div className="h-9 w-9 rounded-lg bg-accent/10 text-accent flex items-center justify-center shrink-0">
                     {att.attType === 4 ? (
                       <StarIcon className="h-5 w-5 text-warning" />
                     ) : (
                       <CheckBadgeIcon className="h-5 w-5" />
                     )}
                   </div>
-                  <div className="space-y-1.5 flex-1">
+                  <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className={`badge ${info.badge} badge-sm font-semibold`}>{info.label}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`badge ${info.badge} badge-sm font-medium`}>{info.label}</span>
                         {orgName && <span className="font-bold text-sm">{orgName}</span>}
                         {att.attType === 4 && <span className="text-xs font-bold text-warning">★ {att.rating}/5</span>}
                         {att.revoked && <span className="badge badge-error badge-xs">Đã thu hồi</span>}
                       </div>
-                      <span className="text-xs opacity-60">
+                      <span className="text-xs text-base-content/60 tabular-nums">
                         {new Date(Number(att.timestamp) * 1000).toLocaleString("vi-VN")}
                       </span>
                     </div>
                     <p className="text-sm m-0">{att.summary}</p>
-                    <div className="text-xs opacity-70 flex flex-wrap items-center gap-2">
+                    <div className="text-xs text-base-content/65 flex flex-wrap items-center gap-2">
                       <span>Người ký:</span>
                       <Address address={att.attester} size="xs" />
-                      <span className="font-mono text-[10px] opacity-60">UID: {att.uid.slice(0, 14)}...</span>
+                      <span className="font-mono text-[11px]">UID: {att.uid.slice(0, 14)}...</span>
                     </div>
                   </div>
                 </div>
@@ -993,37 +1025,33 @@ export default function AssetDetailPage() {
             <div className="flex items-start gap-3">
               <DocumentCheckIcon className="h-6 w-6 text-primary shrink-0 mt-0.5" />
               <div>
-                <h3 className="font-bold text-base">Kiểm chứng toàn vẹn hồ sơ (Proof of Existence)</h3>
-                <p className="text-xs opacity-75 m-0">
-                  Tải lên file hợp đồng, sổ hồng, hóa đơn hoặc giấy đăng kiểm gốc. Trình duyệt sẽ băm SHA-256 cục bộ
-                  (không gửi file lên mạng) và đối chiếu trực tiếp với mã băm lưu trên Smart Contract.
+                <h3 className="font-display font-bold text-base m-0">Kiểm chứng toàn vẹn hồ sơ</h3>
+                <p className="text-xs text-base-content/75 m-0 mt-1">
+                  Chọn file hợp đồng, sổ hồng hoặc hóa đơn gốc. Trình duyệt tự băm SHA-256 cục bộ (không tải file lên
+                  mạng) và đối chiếu trực tiếp với mã băm trên hợp đồng.
                 </p>
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-base-200 border border-base-300 text-xs font-mono break-all">
-              <span className="opacity-60 block mb-1">Mã băm đang lưu trên Blockchain:</span>
+            <div className="p-3 rounded-lg bg-base-200 border border-base-300 text-xs font-mono break-all">
+              <span className="text-base-content/60 block mb-1">Mã băm đang lưu trên chuỗi:</span>
               {asset.documentHash}
             </div>
 
-            <input
-              type="file"
-              className="file-input file-input-bordered w-full rounded-xl"
-              onChange={handleFileVerify}
-            />
+            <input type="file" className="file-input file-input-bordered w-full" onChange={handleFileVerify} />
 
             {verifyFile && (
               <div
-                className={`p-4 rounded-xl border space-y-1 ${
-                  poeResult ? "bg-success/10 border-success" : "bg-error/10 border-error"
+                className={`p-4 rounded-lg border space-y-1 ${
+                  poeResult ? "bg-accent/10 border-accent" : "bg-error/10 border-error"
                 }`}
               >
                 <div className="font-bold text-sm">
                   {poeResult
-                    ? "✅ KHỚP HOÀN TOÀN: Tài liệu nguyên vẹn 100%, không bị chỉnh sửa."
-                    : "❌ KHÔNG KHỚP: Tài liệu này khác với hồ sơ gốc đã ghi trên chuỗi."}
+                    ? "Khớp hoàn toàn: Tài liệu nguyên vẹn 100%, không bị chỉnh sửa."
+                    : "Không khớp: Tài liệu này khác với hồ sơ gốc đã ghi trên chuỗi."}
                 </div>
-                <div className="text-xs font-mono break-all opacity-80">SHA-256 của file bạn chọn: {computedHash}</div>
+                <div className="text-xs font-mono break-all text-base-content/80">SHA-256: {computedHash}</div>
               </div>
             )}
           </div>

@@ -41,22 +41,14 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
   // 5. Deploy AssetMarketplaceEscrow
   const marketplaceDeploy = await deploy("AssetMarketplaceEscrow", {
     from: deployer,
-    args: [
-      assetNFTDeploy.address,
-      attestationDeploy.address,
-      sbtDeploy.address,
-      disputeDeploy.address,
-    ],
+    args: [assetNFTDeploy.address, attestationDeploy.address, sbtDeploy.address, disputeDeploy.address],
     log: true,
     autoMine: true,
   });
 
   // Wire up roles and relationships
   const assetNFT = await hre.ethers.getContractAt("AssetPassportNFT", assetNFTDeploy.address);
-  const attestationRegistry = await hre.ethers.getContractAt(
-    "AssetAttestationRegistry",
-    attestationDeploy.address,
-  );
+  const attestationRegistry = await hre.ethers.getContractAt("AssetAttestationRegistry", attestationDeploy.address);
   const reputationSBT = await hre.ethers.getContractAt("ReputationSBT", sbtDeploy.address);
   const disputeResolution = await hre.ethers.getContractAt("DisputeResolution", disputeDeploy.address);
   const marketplace = await hre.ethers.getContractAt("AssetMarketplaceEscrow", marketplaceDeploy.address);
@@ -140,7 +132,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
         "Diện tích": "78 m²",
         "Số phòng ngủ": "2 phòng",
         "Pháp lý": "Sổ hồng riêng",
-        "Tầng": "12A - Tháp Đông",
+        Tầng: "12A - Tháp Đông",
       },
     });
     await (await nftAsSeller.mintAsset(meta1, 0, docHash1, 250)).wait();
@@ -193,9 +185,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
         "Bảo dưỡng định kỳ mốc 10.000 km tại xưởng dịch vụ chính hãng.",
       )
     ).wait();
-    await (
-      await marketAsSeller.listAssetForSale(2, hre.ethers.parseEther("1.5"), 7 * 86400)
-    ).wait();
+    await (await marketAsSeller.listAssetForSale(2, hre.ethers.parseEther("1.5"), 7 * 86400)).wait();
 
     // Asset 3: Luxury Watch (English Auction)
     const docHash3 = hre.ethers.sha256(hre.ethers.toUtf8Bytes("OMEGA_SPEEDMASTER_SN_88421099"));
@@ -208,7 +198,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
       attributes: {
         "Thương hiệu": "Omega",
         "Mã tham chiếu": "310.30.42.50.01.001",
-        "Serial": "88421099",
+        Serial: "88421099",
         "Phụ kiện": "Fullbox, thẻ bảo hành 2024",
       },
     });
@@ -221,9 +211,7 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
         "Giám định bộ máy Calibre 3861 và số serial trùng thẻ bảo hành chính hãng.",
       )
     ).wait();
-    await (
-      await marketAsSeller.listAssetForAuction(3, hre.ethers.parseEther("0.8"), 3 * 86400)
-    ).wait();
+    await (await marketAsSeller.listAssetForAuction(3, hre.ethers.parseEther("0.8"), 3 * 86400)).wait();
 
     // Asset 4: Electronics (Sale Escrow - Unverified so users can test Verifier Portal)
     const docHash4 = hre.ethers.sha256(hre.ethers.toUtf8Bytes("MACBOOK_PRO_M3_MAX_C02ZN1234"));
@@ -234,16 +222,14 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
       image: "/demo/electronics.svg",
       location: "Quận Hải Châu, Đà Nẵng",
       attributes: {
-        "Serial": "C02ZN1234MD6",
+        Serial: "C02ZN1234MD6",
         "Cấu hình": "M3 Max 16-core / 64GB RAM / 2TB SSD",
         "Bảo hành": "AppleCare+ đến 08/2027",
         "Chu kỳ sạc": "24 lần",
       },
     });
     await (await nftAsSeller.mintAsset(meta4, 2, docHash4, 200)).wait();
-    await (
-      await marketAsSeller.listAssetForSale(4, hre.ethers.parseEther("0.45"), 5 * 86400)
-    ).wait();
+    await (await marketAsSeller.listAssetForSale(4, hre.ethers.parseEther("0.45"), 5 * 86400)).wait();
 
     console.log("✅ Seeded 4 demo multi-category assets (Rent, Sale, Auction, Unverified)");
   }

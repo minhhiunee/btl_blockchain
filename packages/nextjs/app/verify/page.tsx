@@ -28,6 +28,30 @@ interface DisputeItem {
   revealCount: bigint;
 }
 
+function DisputePhaseBar({ status }: { status: number }) {
+  const phases = ["1. Bỏ phiếu kín", "2. Mở phiếu", "3. Đã phán quyết"];
+  return (
+    <div className="grid grid-cols-3 gap-1.5">
+      {phases.map((label, idx) => {
+        const done = idx < status || status === 2;
+        const active = idx === status && status < 2;
+        return (
+          <div key={label} className="space-y-1">
+            <div className={`h-1.5 rounded-full ${done ? "bg-accent" : active ? "bg-primary" : "bg-base-300"}`} />
+            <div
+              className={`text-[11px] truncate ${
+                active ? "font-bold text-primary" : done ? "font-semibold text-accent" : "text-base-content/55"
+              }`}
+            >
+              {label}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function VerifyAndCourtContent() {
   const searchParams = useSearchParams();
   const initialTab = searchParams.get("tab") === "court" ? "court" : "verifier";
@@ -45,28 +69,29 @@ function VerifyAndCourtContent() {
   const { data: verifiersRaw, refetch: refetchVerifiers } = useScaffoldReadContract({
     contractName: "AssetAttestationRegistry",
     functionName: "getAllVerifiers",
+    watch: false,
   });
 
   const { data: disputesRaw, refetch: refetchDisputes } = useScaffoldReadContract({
     contractName: "DisputeResolution",
     functionName: "getAllDisputes",
+    watch: false,
   });
 
   const { data: minQuorum } = useScaffoldReadContract({
     contractName: "DisputeResolution",
     functionName: "minQuorum",
+    watch: false,
   });
 
   const [tab, setTab] = useState<"verifier" | "court">(initialTab);
   const [isArbiter, setIsArbiter] = useState(false);
 
-  // Verifier Form
   const [selectedAssetId, setSelectedAssetId] = useState<number>(0);
   const [attType, setAttType] = useState<number>(0);
   const [attSummary, setAttSummary] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Court Vote Form
   const [voteSharePct, setVoteSharePct] = useState<Record<number, number>>({});
   const [revealInputs, setRevealInputs] = useState<Record<number, { pct: number; salt: string }>>({});
 
@@ -123,7 +148,7 @@ function VerifyAndCourtContent() {
       setAttSummary("");
       await Promise.all([refetchAll(), refetchVerifiers()]);
     } catch (err: any) {
-      notification.error(err?.shortMessage || err?.message || "Không thể cấp xác thực (kiểm tra quyền danh mục)");
+      notification.error(err?.shortMessage || err?.message || "Không thể cấp chứng nhận cho danh mục này");
     } finally {
       setBusy(false);
     }
@@ -149,10 +174,10 @@ function VerifyAndCourtContent() {
       if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
       localStorage.setItem(`veriasset_vote_${disputeId}_${address.toLowerCase()}`, JSON.stringify({ pct, salt }));
       setRevealInputs(prev => ({ ...prev, [disputeId]: { pct, salt } }));
-      notification.success("Đã bỏ phiếu kín (Commit)! Hãy giữ salt để mở phiếu ở bước sau.");
+      notification.success("Đã gửi phiếu kín (Commit)");
       await refetchDisputes();
     } catch (err: any) {
-      notification.error(err?.shortMessage || err?.message || "Lỗi khi commit phiếu");
+      notification.error(err?.shortMessage || err?.message || "Lỗi khi bỏ phiếu kín");
     } finally {
       setBusy(false);
     }
@@ -173,7 +198,7 @@ function VerifyAndCourtContent() {
     if (!publicClient) return;
     const saved = loadSavedVote(disputeId);
     if (!saved || !saved.salt) {
-      notification.error("Không tìm thấy salt đã lưu cho phiếu này");
+      notification.error("Chưa có mã salt cho phiếu này");
       return;
     }
     setBusy(true);
@@ -183,84 +208,86 @@ function VerifyAndCourtContent() {
         args: [BigInt(disputeId), Math.round(saved.pct * 100), saved.salt as `0x${string}`],
       });
       if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
-      notification.success("Đã công khai phiếu bầu (Reveal) thành công!");
+      notification.success("Đã công khai phiếu bầu (Reveal)");
       await refetchDisputes();
     } catch (err: any) {
-      notification.error(err?.shortMessage || err?.message || "Lỗi khi reveal phiếu");
+      notification.error(err?.shortMessage || err?.message || "Lỗi khi mở phiếu");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+    <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-base-300 pb-5">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Cổng Thẩm định &amp; Tòa Trọng tài</h1>
-          <p className="text-sm opacity-75 m-0">
-            Nơi tổ chức thẩm định cấp chứng nhận nguồn gốc (Attestation) và hội đồng trọng tài xét xử tranh chấp bằng
-            Commit–Reveal.
+          <h1 className="font-display text-3xl font-extrabold tracking-tight m-0">
+            Cổng Thẩm định &amp; Tòa Trọng tài
+          </h1>
+          <p className="text-sm text-base-content/70 m-0 mt-1">
+            Tổ chức thẩm định cấp chứng nhận nguồn gốc và hội đồng trọng tài xét xử tranh chấp qua bỏ phiếu kín.
           </p>
         </div>
 
-        <div className="tabs tabs-boxed bg-base-100 border border-base-300 p-1 rounded-xl">
+        <div className="flex gap-2 bg-base-100 border border-base-300 p-1 rounded-lg w-fit">
           <button
-            className={`tab rounded-lg font-semibold gap-1.5 ${tab === "verifier" ? "tab-active" : ""}`}
+            type="button"
+            className={`btn btn-sm gap-1.5 ${tab === "verifier" ? "btn-primary" : "btn-ghost"}`}
             onClick={() => setTab("verifier")}
           >
             <ShieldCheckIcon className="h-4 w-4" />
-            <span>Cổng Xác thực</span>
+            <span>Bàn thẩm định</span>
           </button>
           <button
-            className={`tab rounded-lg font-semibold gap-1.5 ${tab === "court" ? "tab-active" : ""}`}
+            type="button"
+            className={`btn btn-sm gap-1.5 ${tab === "court" ? "btn-primary" : "btn-ghost"}`}
             onClick={() => setTab("court")}
           >
             <ScaleIcon className="h-4 w-4" />
-            <span>Tòa Trọng tài ({disputes.length})</span>
+            <span>Tòa trọng tài ({disputes.length})</span>
           </button>
         </div>
       </div>
 
       {tab === "verifier" ? (
-        <div className="grid lg:grid-cols-12 gap-8 items-start">
-          {/* Left: Authorized Verifiers + Status */}
+        <div className="grid lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-5 space-y-5">
-            <div className="glass-card p-6 space-y-3">
-              <div className="text-xs uppercase tracking-wider font-semibold opacity-60">Trạng thái ví của bạn</div>
+            <div className="registry-panel p-5 space-y-3">
+              <div className="text-xs font-semibold text-base-content/60">Quyền thẩm định của ví hiện tại</div>
               {myVerifier ? (
-                <div className="p-4 rounded-xl bg-success/10 border border-success/30 space-y-2">
-                  <div className="font-bold text-success flex items-center gap-1.5">
+                <div className="p-4 rounded-lg bg-accent/10 border border-accent/30 space-y-2">
+                  <div className="font-bold text-accent flex items-center gap-1.5">
                     <CheckBadgeIcon className="h-5 w-5" />
                     {myVerifier.orgName}
                   </div>
-                  <div className="text-xs opacity-80">
-                    Danh mục được cấp phép:{" "}
+                  <div className="text-xs text-base-content/80">
+                    Danh mục phụ trách:{" "}
                     {myVerifier.categories.map((c: number) => ASSET_CATEGORIES[Number(c)]?.name).join(", ")}
                   </div>
                 </div>
               ) : (
-                <div className="p-4 rounded-xl bg-base-200 border border-base-300 text-xs opacity-80">
-                  Ví hiện tại chưa phải là Verifier. Để thử nghiệm trên Local Hardhat, hãy chuyển sang Account #0, #1
-                  hoặc #2 trong Faucet / MetaMask.
+                <div className="p-4 rounded-lg bg-base-200 border border-base-300 text-xs text-base-content/75">
+                  Ví đang kết nối chưa có quyền thẩm định. Dùng Account #0, #1 hoặc #2 của Hardhat để thử cấp chứng
+                  nhận.
                 </div>
               )}
             </div>
 
-            <div className="glass-card p-6 space-y-4">
-              <h2 className="text-lg font-bold">Các tổ chức thẩm định Onchain</h2>
-              <div className="space-y-3">
+            <div className="registry-panel p-5 space-y-3">
+              <h2 className="font-display text-base font-bold m-0">Danh sách tổ chức thẩm định</h2>
+              <div className="space-y-2.5">
                 {verifiers.map((v, idx) => (
-                  <div key={idx} className="p-3.5 rounded-xl bg-base-200 border border-base-300 space-y-1.5">
+                  <div key={idx} className="p-3.5 rounded-lg bg-base-200 border border-base-300 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-sm">{v.orgName}</span>
-                      <span className={`badge badge-xs ${v.active ? "badge-success text-white" : "badge-ghost"}`}>
+                      <span className={`badge badge-xs ${v.active ? "badge-accent text-white" : "badge-ghost"}`}>
                         {v.active ? "Hoạt động" : "Ngưng"}
                       </span>
                     </div>
                     <Address address={v.account} size="xs" />
                     <div className="flex flex-wrap gap-1 pt-1">
                       {v.categories.map((c: number) => (
-                        <span key={c} className="badge badge-outline badge-xs">
+                        <span key={c} className="badge badge-outline badge-xs border-base-300">
                           {ASSET_CATEGORIES[Number(c)]?.shortName}
                         </span>
                       ))}
@@ -271,12 +298,13 @@ function VerifyAndCourtContent() {
             </div>
           </div>
 
-          {/* Right: Issue Verification + Asset Table */}
-          <div className="lg:col-span-7 space-y-6">
+          <div className="lg:col-span-7 space-y-5">
             {myVerifier && selectedAssetId > 0 && (
-              <form onSubmit={handleIssueVerification} className="glass-card p-6 space-y-4 border-primary/40">
+              <form onSubmit={handleIssueVerification} className="registry-panel p-5 space-y-4 border-primary/40">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-bold text-lg m-0">Cấp chứng nhận cho Tài sản #{selectedAssetId}</h3>
+                  <h3 className="font-display font-bold text-base m-0">
+                    Cấp chứng nhận cho Hộ chiếu #{selectedAssetId}
+                  </h3>
                   <button type="button" onClick={() => setSelectedAssetId(0)} className="btn btn-ghost btn-xs">
                     Đóng
                   </button>
@@ -284,64 +312,67 @@ function VerifyAndCourtContent() {
 
                 <div className="grid sm:grid-cols-2 gap-3">
                   <select
-                    className="select select-bordered rounded-xl"
+                    className="select select-bordered select-sm"
                     value={attType}
                     onChange={e => setAttType(Number(e.target.value))}
                   >
-                    <option value={0}>Xác minh Quyền sở hữu</option>
-                    <option value={1}>Xác minh Chính hãng</option>
-                    <option value={2}>Kiểm định Kỹ thuật / ODO</option>
-                    <option value={3}>Nhật ký Bảo trì</option>
+                    <option value={0}>Xác minh quyền sở hữu</option>
+                    <option value={1}>Xác minh chính hãng</option>
+                    <option value={2}>Kiểm định kỹ thuật / ODO</option>
+                    <option value={3}>Nhật ký bảo trì</option>
                   </select>
                   <input
                     type="text"
                     required
-                    placeholder="Nội dung kết luận thẩm định..."
-                    className="input input-bordered rounded-xl"
+                    placeholder="Kết luận thẩm định..."
+                    className="input input-bordered input-sm"
                     value={attSummary}
                     onChange={e => setAttSummary(e.target.value)}
                   />
                 </div>
-                <button disabled={busy} type="submit" className="btn btn-primary rounded-xl">
-                  {busy ? "Đang ký Attestation..." : "Ký & Ghi Attestation Onchain"}
+                <button disabled={busy} type="submit" className="btn btn-primary btn-sm">
+                  {busy ? "Đang ký..." : "Ký chứng nhận lên chuỗi"}
                 </button>
               </form>
             )}
 
-            <div className="glass-card p-6 space-y-4">
-              <h2 className="text-lg font-bold">Danh sách tài sản cần / đã thẩm định</h2>
-              <div className="space-y-3">
+            <div className="registry-panel p-5 space-y-3">
+              <h2 className="font-display text-base font-bold m-0">Sổ theo dõi tài sản</h2>
+              <div className="divide-y divide-base-300">
                 {assets.map(a => {
                   const cat = ASSET_CATEGORIES[a.category];
                   const canVerify = myVerifier && myVerifier.categories.some((c: number) => Number(c) === a.category);
                   return (
                     <div
                       key={a.tokenId}
-                      className="p-4 rounded-xl bg-base-100 border border-base-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs opacity-60">#{a.tokenId}</span>
-                          <Link href={`/asset/${a.tokenId}`} className="font-bold hover:text-primary">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs text-base-content/60 tabular-nums">#{a.tokenId}</span>
+                          <Link href={`/asset/${a.tokenId}`} className="font-bold text-sm hover:text-primary truncate">
                             {a.metadata.name}
                           </Link>
-                          <span className={`badge ${cat?.badgeClass} badge-xs`}>{cat?.name}</span>
+                          <span className="badge badge-xs bg-base-200 border-base-300">{cat?.name}</span>
                         </div>
-                        <div className="text-xs opacity-70">{a.metadata.location}</div>
+                        {a.metadata.location && (
+                          <div className="text-xs text-base-content/60">{a.metadata.location}</div>
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
                         {a.isVerified ? (
-                          <span className="badge badge-success badge-sm text-white gap-1">
+                          <span className="badge badge-accent badge-sm text-white gap-1">
                             <CheckBadgeIcon className="h-3.5 w-3.5" /> Đã xác thực
                           </span>
                         ) : (
-                          <span className="badge badge-warning badge-sm">Chưa xác thực</span>
+                          <span className="badge badge-warning badge-sm">Chờ thẩm định</span>
                         )}
                         {canVerify && (
                           <button
+                            type="button"
                             onClick={() => setSelectedAssetId(a.tokenId)}
-                            className="btn btn-primary btn-xs rounded-lg"
+                            className="btn btn-primary btn-xs"
                           >
                             Thẩm định
                           </button>
@@ -355,31 +386,30 @@ function VerifyAndCourtContent() {
           </div>
         </div>
       ) : (
-        /* DISPUTE RESOLUTION COURT */
         <div className="space-y-6">
-          <div className="glass-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="registry-panel p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="font-bold text-sm flex items-center gap-2">
                 <LockClosedIcon className="h-4 w-4 text-primary" />
-                <span>Cơ chế Bỏ phiếu kín Commit–Reveal (Ngăn trọng tài sao chép phiếu nhau)</span>
+                <span>Cơ chế bỏ phiếu kín Commit–Reveal</span>
               </div>
-              <p className="text-xs opacity-75 m-0">
-                Quorum tối thiểu: <strong>{Number(minQuorum || 2)} trọng tài</strong>. Trên Local Hardhat, các ví
-                Account #0, #1 và #2 đều đã được cấp quyền Trọng tài.
+              <p className="text-xs text-base-content/75 m-0">
+                Số phiếu tối thiểu (quorum):{" "}
+                <strong className="tabular-nums">{Number(minQuorum || 2)} trọng tài</strong>. Trên Local Hardhat, các ví
+                #0, #1 và #2 đều có quyền Trọng tài.
               </p>
             </div>
-            <span className={`badge ${isArbiter ? "badge-success text-white" : "badge-ghost"} py-3`}>
-              {isArbiter ? "Ví của bạn là Trọng tài" : "Chế độ chỉ xem"}
+            <span className={`badge ${isArbiter ? "badge-accent text-white" : "badge-ghost"} py-3`}>
+              {isArbiter ? "Ví của bạn có quyền Trọng tài" : "Chế độ chỉ xem"}
             </span>
           </div>
 
           {disputes.length === 0 ? (
-            <div className="glass-card p-12 text-center space-y-2">
-              <ScaleIcon className="h-10 w-10 mx-auto opacity-40" />
-              <div className="font-bold text-lg">Chưa có hồ sơ tranh chấp nào</div>
-              <p className="text-sm opacity-70 m-0">
-                Khi người mua hoặc người bán mở tranh chấp trong một giao dịch Escrow, hồ sơ xét xử sẽ xuất hiện tại
-                đây.
+            <div className="registry-panel p-12 text-center space-y-2">
+              <ScaleIcon className="h-9 w-9 mx-auto text-base-content/40" />
+              <div className="font-display font-bold text-lg">Chưa có hồ sơ tranh chấp</div>
+              <p className="text-sm text-base-content/70 m-0">
+                Khi bên mua hoặc bên bán mở tranh chấp trong một giao dịch ký quỹ, hồ sơ sẽ hiển thị tại đây.
               </p>
             </div>
           ) : (
@@ -389,55 +419,43 @@ function VerifyAndCourtContent() {
                 const saved = loadSavedVote(dId);
                 const pct = voteSharePct[dId] ?? 50;
                 return (
-                  <div key={dId} className="glass-card p-6 space-y-4">
+                  <div key={dId} className="registry-panel p-6 space-y-4">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-lg">Hồ sơ Tranh chấp #{dId}</span>
-                      <span
-                        className={`badge font-semibold ${
-                          d.status === 0 ? "badge-warning" : d.status === 1 ? "badge-info" : "badge-success text-white"
-                        }`}
-                      >
-                        {d.status === 0
-                          ? "1. Bỏ phiếu kín (Commit)"
-                          : d.status === 1
-                            ? "2. Mở phiếu (Reveal)"
-                            : "3. Đã phán quyết"}
-                      </span>
+                      <span className="font-display font-bold text-lg">Hồ sơ #{dId}</span>
+                      <span className="font-mono text-xs text-base-content/60">Listing #{Number(d.listingId)}</span>
                     </div>
 
-                    <div className="p-3.5 rounded-xl bg-base-200 border border-base-300 space-y-2 text-xs">
+                    <DisputePhaseBar status={d.status} />
+
+                    <div className="p-3.5 rounded-lg bg-base-200 border border-base-300 space-y-2 text-xs">
                       <div className="flex justify-between">
-                        <span className="opacity-65">Listing ID:</span>
-                        <span className="font-bold">#{Number(d.listingId)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="opacity-65">Số tiền đang ký quỹ:</span>
-                        <span className="font-bold text-primary">{formatEther(d.escrowedAmount)} ETH</span>
+                        <span className="text-base-content/65">Số tiền ký quỹ:</span>
+                        <span className="font-bold text-primary tabular-nums">{formatEther(d.escrowedAmount)} ETH</span>
                       </div>
                       <div className="flex justify-between items-center">
-                        <span className="opacity-65">Người mua:</span>
+                        <span className="text-base-content/65">Người mua:</span>
                         <Address address={d.buyer} size="xs" />
                       </div>
                       <div className="flex justify-between items-center">
-                        <span className="opacity-65">Người bán:</span>
+                        <span className="text-base-content/65">Người bán:</span>
                         <Address address={d.seller} size="xs" />
                       </div>
                       <div>
-                        <span className="opacity-65 block">Bằng chứng:</span>
+                        <span className="text-base-content/65 block">Bằng chứng:</span>
                         <span className="font-medium break-all">{d.evidenceURI}</span>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs opacity-80">
+                    <div className="flex items-center justify-between text-xs text-base-content/75 tabular-nums">
                       <span>Đã Commit: {Number(d.commitCount)} phiếu</span>
                       <span>Đã Reveal: {Number(d.revealCount)} phiếu</span>
                     </div>
 
                     {d.status === 0 && isArbiter && (
-                      <div className="space-y-3 pt-2 border-t border-base-300">
-                        <div className="flex justify-between text-xs font-semibold">
-                          <span>Tỷ lệ hoàn tiền cho Người mua: {pct}%</span>
-                          <span>Người bán: {100 - pct}%</span>
+                      <div className="space-y-3 pt-3 border-t border-base-300">
+                        <div className="flex justify-between text-xs font-semibold tabular-nums">
+                          <span>Hoàn người mua: {pct}%</span>
+                          <span>Trả người bán: {100 - pct}%</span>
                         </div>
                         <input
                           type="range"
@@ -452,9 +470,9 @@ function VerifyAndCourtContent() {
                           <button
                             disabled={busy}
                             onClick={() => handleCommitVote(dId)}
-                            className="btn btn-primary btn-sm flex-1 rounded-xl"
+                            className="btn btn-primary btn-sm flex-1"
                           >
-                            Bỏ phiếu kín (Commit)
+                            Gửi phiếu kín (Commit)
                           </button>
                           {Number(d.commitCount) >= Number(minQuorum || 2) && (
                             <button
@@ -468,7 +486,7 @@ function VerifyAndCourtContent() {
                                     args: [BigInt(dId)],
                                   });
                                   if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
-                                  notification.success("Đã chuyển sang giai đoạn Mở phiếu!");
+                                  notification.success("Đã chuyển sang giai đoạn Mở phiếu");
                                   await refetchDisputes();
                                 } catch (err: any) {
                                   notification.error(err?.shortMessage || "Chưa thể chuyển giai đoạn");
@@ -476,9 +494,9 @@ function VerifyAndCourtContent() {
                                   setBusy(false);
                                 }
                               }}
-                              className="btn btn-outline btn-sm rounded-xl"
+                              className="btn btn-outline border-base-300 btn-sm"
                             >
-                              Mở giai đoạn Reveal
+                              Chuyển sang Mở phiếu
                             </button>
                           )}
                         </div>
@@ -486,10 +504,10 @@ function VerifyAndCourtContent() {
                     )}
 
                     {d.status === 1 && isArbiter && (
-                      <div className="space-y-3 pt-2 border-t border-base-300">
+                      <div className="space-y-3 pt-3 border-t border-base-300">
                         {saved ? (
                           <div className="text-xs bg-info/10 p-2.5 rounded-lg">
-                            Đã tìm thấy phiếu đã lưu: Hoàn người mua <strong>{saved.pct}%</strong>
+                            Phiếu đã lưu cục bộ: Hoàn người mua <strong>{saved.pct}%</strong>
                           </div>
                         ) : (
                           <div className="grid grid-cols-2 gap-2">
@@ -497,7 +515,7 @@ function VerifyAndCourtContent() {
                               type="number"
                               min={0}
                               max={100}
-                              placeholder="% cho người mua"
+                              placeholder="% hoàn người mua"
                               className="input input-bordered input-xs"
                               onChange={e =>
                                 setRevealInputs(prev => ({
@@ -523,7 +541,7 @@ function VerifyAndCourtContent() {
                           <button
                             disabled={busy}
                             onClick={() => handleRevealVote(dId)}
-                            className="btn btn-info text-white btn-sm flex-1 rounded-xl"
+                            className="btn btn-info text-white btn-sm flex-1"
                           >
                             Mở phiếu (Reveal)
                           </button>
@@ -539,7 +557,7 @@ function VerifyAndCourtContent() {
                                     args: [BigInt(dId)],
                                   });
                                   if (tx) await publicClient.waitForTransactionReceipt({ hash: tx });
-                                  notification.success("Đã chốt phán quyết & phân bổ tiền ký quỹ!");
+                                  notification.success("Đã chốt phán quyết & phân bổ tiền ký quỹ");
                                   await Promise.all([refetchDisputes(), refetchAll()]);
                                 } catch (err: any) {
                                   notification.error(err?.shortMessage || "Chưa thể chốt phán quyết");
@@ -547,7 +565,7 @@ function VerifyAndCourtContent() {
                                   setBusy(false);
                                 }
                               }}
-                              className="btn btn-success text-white btn-sm rounded-xl"
+                              className="btn btn-accent text-white btn-sm"
                             >
                               Chốt phán quyết
                             </button>
@@ -557,8 +575,8 @@ function VerifyAndCourtContent() {
                     )}
 
                     {d.status === 2 && (
-                      <div className="p-3 rounded-xl bg-success/10 border border-success/30 text-xs font-semibold text-success">
-                        Phán quyết cuối cùng: Hoàn người mua {(d.finalBuyerShareBps / 100).toFixed(1)}% • Trả người bán{" "}
+                      <div className="p-3 rounded-lg bg-accent/10 border border-accent/30 text-xs font-semibold text-accent tabular-nums">
+                        Phán quyết cuối: Hoàn người mua {(d.finalBuyerShareBps / 100).toFixed(1)}% • Trả người bán{" "}
                         {((10000 - d.finalBuyerShareBps) / 100).toFixed(1)}%
                       </div>
                     )}
@@ -575,7 +593,7 @@ function VerifyAndCourtContent() {
 
 export default function VerifyPage() {
   return (
-    <Suspense fallback={<div className="max-w-7xl mx-auto p-10">Đang tải cổng xác thực...</div>}>
+    <Suspense fallback={<div className="max-w-7xl mx-auto p-10">Đang tải cổng thẩm định...</div>}>
       <VerifyAndCourtContent />
     </Suspense>
   );
