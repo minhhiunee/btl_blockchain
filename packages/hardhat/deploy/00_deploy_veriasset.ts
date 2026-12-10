@@ -1,5 +1,6 @@
 import { HardhatRuntimeEnvironment } from "hardhat/types";
 import { DeployFunction } from "hardhat-deploy/types";
+import { SEED_ASSETS } from "../data/seedAssets";
 
 const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
   const { deployer } = await hre.getNamedAccounts();
@@ -139,115 +140,58 @@ const deployVeriAsset: DeployFunction = async function (hre: HardhatRuntimeEnvir
 
     await (await nftAsSeller.setApprovalForAll(marketplaceDeploy.address, true)).wait();
 
-    // Asset 1: Real Estate (Rent via ERC-4907)
-    const docHash1 = hre.ethers.sha256(hre.ethers.toUtf8Bytes("SO_HONG_C12_LUMIERE_RIVERSIDE_2026"));
-    const meta1 = encodeMetadata({
-      name: "Căn hộ Lumiere Riverside #12A",
-      description:
-        "Căn hộ 2 phòng ngủ view sông Sài Gòn, đầy đủ nội thất chuẩn khách sạn. Hỗ trợ thuê qua ERC-4907 và kiểm tra bàn giao trước khi hoàn cọc.",
-      image: "/demo/realestate.svg",
-      location: "TP. Thủ Đức, TP. Hồ Chí Minh",
-      attributes: {
-        "Diện tích": "78 m²",
-        "Số phòng ngủ": "2 phòng",
-        "Pháp lý": "Sổ hồng riêng",
-        Tầng: "12A - Tháp Đông",
-      },
-    });
-    await (await nftAsSeller.mintAsset(meta1, 0, docHash1, 250)).wait();
-    await (
-      await attestationRegistry.issueVerification(
-        1,
-        0,
-        docHash1,
-        "Đã đối chiếu sổ hồng điện tử và quyền sở hữu hợp pháp của chủ nhà.",
-      )
-    ).wait();
-    await (
-      await marketAsSeller.listAssetForRent(1, hre.ethers.parseEther("0.05"), hre.ethers.parseEther("0.2"), 30)
-    ).wait();
+    for (const asset of SEED_ASSETS) {
+      const docHash = hre.ethers.sha256(hre.ethers.toUtf8Bytes(asset.docSecret));
+      const metaUri = encodeMetadata(asset.metadata);
 
-    // Asset 2: Vehicle (Sale via Smart Escrow - ETH)
-    const docHash2 = hre.ethers.sha256(hre.ethers.toUtf8Bytes("DANG_KIEM_VF8_PLUS_51K88899"));
-    const meta2 = encodeMetadata({
-      name: "VinFast VF 8 Plus AWD (2024)",
-      description:
-        "Xe điện 2 cầu bản Plus màu Xanh VinFast, pin sở hữu, lịch sử bảo dưỡng chính hãng minh bạch onchain chống tua công-tơ-mét.",
-      image: "/demo/vehicle.svg",
-      location: "Quận Cầu Giấy, Hà Nội",
-      attributes: {
-        "Số ODO": "12.400 km",
-        "Năm sản xuất": "2024",
-        "Biển số / Số khung": "51K-888.99 / RLNVF8...",
-        "Tình trạng pin": "98% SOH (Mua đứt pin)",
-      },
-    });
-    await (await nftAsSeller.mintAsset(meta2, 1, docHash2, 300)).wait();
-    await (
-      await attestationRegistry.issueVerification(
-        2,
-        2,
-        docHash2,
-        "Kiểm định ODO 12.400 km chuẩn xác, không thủy kích, không đâm đụng.",
-      )
-    ).wait();
-    await (
-      await attestationRegistry.issueVerification(
-        2,
-        3,
-        hre.ethers.ZeroHash,
-        "Bảo dưỡng định kỳ mốc 10.000 km tại xưởng dịch vụ chính hãng.",
-      )
-    ).wait();
-    await (await marketAsSeller.listAssetForSale(2, hre.ethers.parseEther("1.5"), 7 * 86400)).wait();
+      await (await nftAsSeller.mintAsset(metaUri, asset.category, docHash, asset.royaltyBps)).wait();
 
-    // Asset 3: Luxury Watch (English Auction)
-    const docHash3 = hre.ethers.sha256(hre.ethers.toUtf8Bytes("OMEGA_SPEEDMASTER_SN_88421099"));
-    const meta3 = encodeMetadata({
-      name: "Omega Speedmaster Moonwatch Professional",
-      description:
-        "Phiên bản kính Hesalite Calibre 3861 fullbox sổ thẻ 2024. Đấu giá công khai trên chuỗi với bước giá 5% và chống snipe phút chót.",
-      image: "/demo/luxury.svg",
-      location: "Quận 1, TP. Hồ Chí Minh",
-      attributes: {
-        "Thương hiệu": "Omega",
-        "Mã tham chiếu": "310.30.42.50.01.001",
-        Serial: "88421099",
-        "Phụ kiện": "Fullbox, thẻ bảo hành 2024",
-      },
-    });
-    await (await nftAsSeller.mintAsset(meta3, 3, docHash3, 500)).wait();
-    await (
-      await attestationRegistry.issueVerification(
-        3,
-        1,
-        docHash3,
-        "Giám định bộ máy Calibre 3861 và số serial trùng thẻ bảo hành chính hãng.",
-      )
-    ).wait();
-    await (await marketAsSeller.listAssetForAuction(3, hre.ethers.parseEther("0.8"), 3 * 86400)).wait();
+      for (const att of asset.attestations) {
+        const idx = att.verifierIndex ?? 0;
+        const attSigner = idx < signers.length ? signers[idx] : signers[0];
+        const hashArg = att.useZeroHash ? hre.ethers.ZeroHash : docHash;
+        await (
+          await attestationRegistry.connect(attSigner).issueVerification(asset.id, att.attType, hashArg, att.summary)
+        ).wait();
+      }
 
-    // Asset 4: Electronics (Sale Escrow - VUSDC Stablecoin, Unverified for Verifier Portal testing)
-    const docHash4 = hre.ethers.sha256(hre.ethers.toUtf8Bytes("MACBOOK_PRO_M3_MAX_C02ZN1234"));
-    const meta4 = encodeMetadata({
-      name: "MacBook Pro 16 M3 Max 64GB / 2TB",
-      description:
-        "Máy trạm cấu hình cao thanh toán bằng Stablecoin VUSDC qua Smart Escrow, đang chờ tổ chức thẩm định xác thực Serial.",
-      image: "/demo/electronics.svg",
-      location: "Quận Hải Châu, Đà Nẵng",
-      attributes: {
-        Serial: "C02ZN1234MD6",
-        "Cấu hình": "M3 Max 16-core / 64GB RAM / 2TB SSD",
-        "Bảo hành": "AppleCare+ đến 08/2027",
-        "Chu kỳ sạc": "24 lần",
-      },
-    });
-    await (await nftAsSeller.mintAsset(meta4, 2, docHash4, 200)).wait();
-    await (
-      await marketAsSeller.listAssetForSaleWithToken(4, usdcDeploy.address, hre.ethers.parseEther("2500"), 5 * 86400)
-    ).wait();
+      const l = asset.listing;
+      if (l.kind === "sale-eth") {
+        await (
+          await marketAsSeller.listAssetForSale(asset.id, hre.ethers.parseEther(l.priceEth), l.durationDays * 86400)
+        ).wait();
+      } else if (l.kind === "sale-vusdc") {
+        await (
+          await marketAsSeller.listAssetForSaleWithToken(
+            asset.id,
+            usdcDeploy.address,
+            hre.ethers.parseEther(l.priceVusdc),
+            l.durationDays * 86400,
+          )
+        ).wait();
+      } else if (l.kind === "rent") {
+        await (
+          await marketAsSeller.listAssetForRent(
+            asset.id,
+            hre.ethers.parseEther(l.dailyPriceEth),
+            hre.ethers.parseEther(l.depositEth),
+            l.maxRentDays,
+          )
+        ).wait();
+      } else if (l.kind === "auction") {
+        await (
+          await marketAsSeller.listAssetForAuction(
+            asset.id,
+            hre.ethers.parseEther(l.startPriceEth),
+            l.durationDays * 86400,
+          )
+        ).wait();
+      }
+    }
 
-    console.log("✅ Seeded MockUSDC + 4 demo multi-category assets (Rent, ETH Sale, Auction, VUSDC Sale)");
+    console.log(
+      `✅ Seeded MockUSDC + ${SEED_ASSETS.length} diverse multi-category assets (Rent, ETH Sale, Auction, VUSDC Sale)`,
+    );
   }
 };
 

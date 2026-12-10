@@ -5,7 +5,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { useDeployedContractInfo } from "~~/hooks/scaffold-eth";
 import { useTargetNetwork } from "~~/hooks/scaffold-eth/useTargetNetwork";
-import { AssetMetadata, fetchAssetMetadata } from "~~/utils/veriasset";
+import { AssetMetadata, ZERO_ADDRESS, fetchAssetMetadata } from "~~/utils/veriasset";
+
+// tokenURI is immutable after mint in AssetPassportNFT; cache per (contract, tokenId)
+const tokenUriCache = new Map<string, string>();
 
 export interface OnchainAsset {
   tokenId: bigint;
@@ -88,10 +91,10 @@ export function useVeriAssetData() {
       marketContract?.address,
     ],
     enabled,
-    staleTime: 20_000,
+    staleTime: 25_000,
     gcTime: 10 * 60_000,
-    refetchOnWindowFocus: true,
-    refetchInterval: 4000,
+    refetchOnWindowFocus: false,
+    refetchInterval: 30_000,
     placeholderData: previousData => previousData,
     queryFn: async () => {
       if (!publicClient || !nftContract || !registryContract || !marketContract) {
@@ -136,26 +139,21 @@ export function useVeriAssetData() {
       }
 
       const rawAssetArr = rawAssets as unknown as OnchainAsset[];
+      // With JSON-RPC HTTP batching enabled in wagmiConfig, Promise.all packs
+      // all reads into 2-3 batched HTTP requests instead of 250 sequential calls.
       const enriched = await Promise.all(
         rawAssetArr.map(async a => {
           const id = Number(a.tokenId);
-          const [owner, activeUser, userExpires, isVerified, tokenURI] = await Promise.all([
+          const listing = latestByToken.get(id);
+          const needsRentalInfo = !listing || listing.mode === 1;
+          const uriCacheKey = `${nftContract.address}:${id}`;
+          const cachedUri = tokenUriCache.get(uriCacheKey);
+
+          const [owner, isVerified, tokenURI, activeUser, userExpires] = await Promise.all([
             publicClient.readContract({
               address: nftContract.address,
               abi: nftContract.abi,
               functionName: "ownerOf",
-              args: [a.tokenId],
-            }),
-            publicClient.readContract({
-              address: nftContract.address,
-              abi: nftContract.abi,
-              functionName: "userOf",
-              args: [a.tokenId],
-            }),
-            publicClient.readContract({
-              address: nftContract.address,
-              abi: nftContract.abi,
-              functionName: "userExpires",
               args: [a.tokenId],
             }),
             publicClient.readContract({
@@ -164,15 +162,38 @@ export function useVeriAssetData() {
               functionName: "isAssetVerified",
               args: [a.tokenId],
             }),
-            publicClient.readContract({
-              address: nftContract.address,
-              abi: nftContract.abi,
-              functionName: "tokenURI",
-              args: [a.tokenId],
-            }),
+            cachedUri !== undefined
+              ? Promise.resolve(cachedUri)
+              : publicClient.readContract({
+                  address: nftContract.address,
+                  abi: nftContract.abi,
+                  functionName: "tokenURI",
+                  args: [a.tokenId],
+                }),
+            needsRentalInfo
+              ? publicClient.readContract({
+                  address: nftContract.address,
+                  abi: nftContract.abi,
+                  functionName: "userOf",
+                  args: [a.tokenId],
+                })
+              : Promise.resolve(ZERO_ADDRESS),
+            needsRentalInfo
+              ? publicClient.readContract({
+                  address: nftContract.address,
+                  abi: nftContract.abi,
+                  functionName: "userExpires",
+                  args: [a.tokenId],
+                })
+              : Promise.resolve(0n),
           ]);
 
-          const metadata = await fetchAssetMetadata(tokenURI as string);
+          const uriStr = tokenURI as string;
+          if (cachedUri === undefined && uriStr) {
+            tokenUriCache.set(uriCacheKey, uriStr);
+          }
+
+          const metadata = await fetchAssetMetadata(uriStr);
 
           return {
             tokenId: id,
@@ -184,9 +205,9 @@ export function useVeriAssetData() {
             activeUser: activeUser as `0x${string}`,
             userExpires: Number(userExpires),
             isVerified: Boolean(isVerified),
-            tokenURI: tokenURI as string,
+            tokenURI: uriStr,
             metadata,
-            latestListing: latestByToken.get(id),
+            latestListing: listing,
           } satisfies EnrichedAsset;
         }),
       );

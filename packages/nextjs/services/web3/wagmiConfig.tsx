@@ -20,12 +20,19 @@ export const wagmiConfig = createConfig({
     const isHardhat = chain.id === (hardhat as Chain).id;
     return createClient({
       chain,
-      transport: isHardhat ? http("http://127.0.0.1:8545") : http(getAlchemyHttpUrl(chain.id)),
+      transport: isHardhat
+        ? http("http://127.0.0.1:8545", {
+            batch: {
+              batchSize: 100,
+              wait: 16,
+            },
+          })
+        : http(getAlchemyHttpUrl(chain.id)),
       batch: {
         multicall: true,
       },
       ...(isHardhat
-        ? { pollingInterval: 10000 }
+        ? { pollingInterval: 15000 }
         : {
             pollingInterval: scaffoldConfig.pollingInterval,
           }),

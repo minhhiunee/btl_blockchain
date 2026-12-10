@@ -19,7 +19,7 @@ Mã nguồn nằm trong `packages/hardhat/contracts`.
 
 **Hồ sơ và xác thực tài sản**
 
-- Băm SHA-256 ngay trên trình duyệt, hỗ trợ salt; chỉ hash được ghi onchain.
+- Băm SHA-256 ngay trên trình duyệt, hỗ trợ salt; chỉ hash được ghi onchain. Trang cấp hộ chiếu bắt buộc chọn tệp hồ sơ hợp lệ (khác `0x00...`) và chủ sở hữu có thể cập nhật lại `documentHash` trực tiếp trên trang chi tiết tài sản.
 - Chứng nhận sở hữu, chính hãng và kiểm định phải có hash khác `0`, khớp hồ sơ hiện tại. Thay đổi hash tài liệu làm chứng nhận cũ không còn khớp.
 - Chứng nhận quyền sở hữu được đối chiếu với `beneficialOwnerOf`, xác định đúng chủ tài sản kể cả khi NFT đang ký quỹ. Chuyển chủ làm chứng nhận sở hữu của chủ cũ hết hiệu lực.
 - Nhật ký bảo trì được lưu riêng và không làm tài sản trở thành đã xác thực. Chứng nhận có thể được thu hồi bởi người cấp hoặc quản trị viên.
@@ -29,7 +29,7 @@ Mã nguồn nằm trong `packages/hardhat/contracts`.
 
 - Bán và đấu giá nhận thời hạn 1–90 ngày. Form kiểm tra giá/thời hạn trước khi mint và lấy tokenId từ sự kiện `AssetMinted` trong biên nhận đúng contract.
 - Mua bán dùng ETH hoặc VUSDC; người mua khóa tiền, người bán xác nhận giao, người mua xác nhận nhận hàng để giải ngân.
-- Người bán không thể đánh dấu giao hàng sau hạn. Người mua có thể yêu cầu hoàn tiền nếu người bán quá hạn giao.
+- Người bán không thể đánh dấu giao hàng sau hạn; các bên cũng không thể mở tranh chấp sau khi cửa sổ kiểm tra (`Delivered` / `CheckoutRequested`) đã hết hạn. Người mua có thể yêu cầu hoàn tiền nếu người bán quá hạn giao.
 - Cho thuê dùng ERC-4907, tách chủ sở hữu và người sử dụng. Quy trình trả tài sản gồm yêu cầu trả và cửa sổ kiểm tra 24 giờ.
 - Đấu giá English Auction có bước tăng tối thiểu 5% và gia hạn 10 phút khi có giá mới sát hạn.
 - Phí giao thức mặc định 0,5%; xử lý royalty ERC-2981 khi thanh toán. Tiền được ghi nhận để rút bằng `withdraw`/`withdrawToken`; có `claimNFT` khi cần nhận NFT riêng.
@@ -170,9 +170,9 @@ yarn security:check
 yarn workspace @se-2/hardhat hardhat coverage --network hardhat
 ```
 
-- **26 test contract** bao gồm bán ETH/VUSDC, royalty, hoàn tiền, thuê, đấu giá, trọng tài, xác thực hồ sơ, thay đổi chủ, Soulbound Token và các tình huống quá hạn.
-- Test bất biến thực hiện **150 lượt thử**, kiểm tra cân đối ETH/VUSDC sau từng lượt, phân biệt lỗi nghiệp vụ dự kiến và thống kê giao dịch thành công.
-- `security:check` đo kích thước runtime bytecode theo EIP-170. Sáu contract đáp ứng mức 24.576 byte; marketplace có kích thước 23.007 byte trong cấu hình kiểm tra.
+- **27 test contract** bao gồm bán ETH/VUSDC, royalty, hoàn tiền, thuê, đấu giá, trọng tài (chia tiền phạt slash cho trọng tài mở phiếu), xác thực hồ sơ, thay đổi chủ, Soulbound Token và các tình huống quá hạn (bao gồm chặn mở tranh chấp sau cửa sổ kiểm tra).
+- Test bất biến thực hiện **150 lượt thử** (**116 giao dịch thành công**), kiểm tra cân đối ETH/VUSDC sau từng lượt, phân biệt lỗi nghiệp vụ dự kiến và thống kê giao dịch thành công.
+- `security:check` đo kích thước runtime bytecode theo EIP-170. Sáu contract đáp ứng mức 24.576 byte; marketplace có kích thước **23.138 byte (94,1%)** trong cấu hình kiểm tra.
 - Các bước kiểm tra frontend gồm TypeScript, lint và production build; kiểm tra HTTP bao gồm các trang, indexer và từ chối HTML giả ảnh.
 - CI trên GitHub dùng Node 20, cài dependency theo lockfile, deploy mạng Hardhat tạm để sinh ABI, chạy test contract, lint và kiểm tra TypeScript.
 - Log kiểm tra nằm trong `verification-logs/`.

@@ -23,11 +23,11 @@ export const AssetCard = ({ asset }: { asset: EnrichedAsset }) => {
   return (
     <Link
       href={`/asset/${asset.tokenId}`}
-      prefetch={true}
+      prefetch={false}
       className="group flex flex-col bg-base-100 border border-base-300 hover:border-primary/60 rounded-xl overflow-hidden transition-colors duration-150 active:scale-[0.995]"
     >
       <div className="relative aspect-[16/10] w-full bg-base-200 overflow-hidden border-b border-base-300">
-        <img src={imageSrc} alt={asset.metadata.name} className="h-full w-full object-cover" />
+        <img src={imageSrc} alt={asset.metadata.name} loading="lazy" className="h-full w-full object-cover" />
         <div className="absolute top-3 left-3 flex items-center gap-1.5">
           <span className="px-2.5 py-1 rounded-md bg-base-100/95 text-base-content text-xs font-semibold border border-base-300">
             {category.name}

@@ -13,6 +13,8 @@ interface IndexedEvent {
   detail: string;
 }
 
+let cachedIndexer: { blockNumber: bigint; events: IndexedEvent[] } | null = null;
+
 export async function GET(req: NextRequest) {
   const limitParam = Number(req.nextUrl.searchParams.get("limit") || 12);
   const limit = Math.min(50, Math.max(1, Number.isFinite(limitParam) ? limitParam : 12));
@@ -25,10 +27,17 @@ export async function GET(req: NextRequest) {
 
     const client = createPublicClient({
       chain: hardhat,
-      transport: http("http://127.0.0.1:8545", { timeout: 2500 }),
+      transport: http("http://127.0.0.1:8545", { timeout: 2500, batch: true }),
     });
 
     const latestBlock = await client.getBlockNumber();
+    if (cachedIndexer && cachedIndexer.blockNumber === latestBlock) {
+      return NextResponse.json({
+        blockNumber: Number(latestBlock),
+        events: cachedIndexer.events.slice(0, limit),
+        status: "online",
+      });
+    }
     const fromBlock = latestBlock > 500n ? latestBlock - 500n : 0n;
 
     const nft = chainContracts.AssetPassportNFT;
@@ -151,10 +160,11 @@ export async function GET(req: NextRequest) {
     }
 
     events.sort((a, b) => b.blockNumber - a.blockNumber);
+    cachedIndexer = { blockNumber: latestBlock, events: events.slice(0, 50) };
 
     return NextResponse.json({
       blockNumber: Number(latestBlock),
-      events: events.slice(0, limit),
+      events: cachedIndexer.events.slice(0, limit),
       status: "online",
     });
   } catch {
