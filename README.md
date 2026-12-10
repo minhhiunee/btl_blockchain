@@ -96,7 +96,7 @@ yarn start
 
 Truy cập **http://localhost:3000**. Có thể dùng `yarn deploy` cho các lần deploy thông thường.
 
-Script deploy tạo 6 contract, phân quyền đơn vị thẩm định, nạp cọc `0.1 ETH` cho các ví trọng tài `#0`, `#1`, `#2`, cấp `5,000 VUSDC` cho các ví demo và tạo 4 tài sản:
+Script deploy tạo 6 contract, phân quyền đơn vị thẩm định, nạp cọc `0.1 ETH` cho các ví trọng tài `#0`, `#1`, `#2`, cấp `5,000 VUSDC` cho các ví demo và seed **50 tài sản đa danh mục** (định nghĩa tại `packages/hardhat/data/seedAssets.ts` kèm 50 ảnh trong `packages/nextjs/public/demo/assets/`), trong đó 4 tài sản đầu tiên giữ nguyên làm kịch bản demo chính:
 
 | ID | Tài sản | Hình thức |
 |---|---|---|
@@ -134,7 +134,7 @@ yarn verify:base-sepolia
 
 ### Các bước trình diễn
 
-1. **Kiểm chứng hồ sơ:** mở tài sản #1, chọn `demo-documents/asset-1.txt` trong tab kiểm chứng, để salt trống. Thử lại bằng `asset-1-changed.txt` để quan sát kết quả không khớp. Các file `asset-1.txt` đến `asset-4.txt` khớp hash của bốn tài sản mẫu.
+1. **Kiểm chứng hồ sơ:** mở tài sản #1, chọn `demo-documents/asset-1.txt` trong tab kiểm chứng, để salt trống. Thử lại bằng `asset-1-changed.txt` để quan sát kết quả không khớp. Các file `asset-1.txt` đến `asset-4.txt` khớp hash của bốn tài sản đầu tiên (`#1`–`#4`) trong bộ 50 tài sản mẫu.
 2. **Thẩm định:** dùng ví `#0` hoặc `#2`, vào cổng xác thực để cấp chứng nhận cho MacBook #4.
 3. **Mua ETH:** ví `#3` khóa tiền cho tài sản #2; ví `#0` xác nhận giao; ví `#3` xác nhận nhận hàng. Vào tài khoản để rút tiền, xem huy hiệu và gửi đánh giá.
 4. **Mua VUSDC:** dùng faucet token, approve thanh toán rồi mua MacBook qua escrow.
@@ -174,5 +174,5 @@ yarn workspace @se-2/hardhat hardhat coverage --network hardhat
 - Test bất biến thực hiện **150 lượt thử** (**116 giao dịch thành công**), kiểm tra cân đối ETH/VUSDC sau từng lượt, phân biệt lỗi nghiệp vụ dự kiến và thống kê giao dịch thành công.
 - `security:check` đo kích thước runtime bytecode theo EIP-170. Sáu contract đáp ứng mức 24.576 byte; marketplace có kích thước **23.138 byte (94,1%)** trong cấu hình kiểm tra.
 - Các bước kiểm tra frontend gồm TypeScript, lint và production build; kiểm tra HTTP bao gồm các trang, indexer và từ chối HTML giả ảnh.
-- CI trên GitHub dùng Node 20, cài dependency theo lockfile, deploy mạng Hardhat tạm để sinh ABI, chạy test contract, lint và kiểm tra TypeScript.
+- CI trên GitHub dùng Node 20 (`actions/checkout@v4`, `actions/setup-node@v4`), cài dependency theo lockfile, deploy mạng Hardhat tạm với `--write true` để sinh ABI, chạy test contract, lint và kiểm tra TypeScript.
 - Log kiểm tra nằm trong `verification-logs/`.
